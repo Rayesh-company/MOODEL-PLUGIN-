@@ -9,7 +9,7 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'local_aiquizgen';
-$plugin->version   = 2026101900;
+$plugin->version   = 2026120100;
 $plugin->requires  = 2026100500; // Moodle 6.0dev (Moodle 4.5+)
 $plugin->maturity  = MATURITY_ALPHA;
-$plugin->release   = 'v1.0.0';
+$plugin->release   = 'v1.1.0-alpha';

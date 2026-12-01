@@ -14,4 +14,9 @@ $callbacks = [
         'callback' => \local_aiquizgen\hook_callbacks::class . '::secondary_extend',
         'priority' => 500,
     ],
+    [
+        'hook' => \core\hook\navigation\secondary_extend::class,
+        'callback' => \local_aiquizgen\learning_navigation::class . '::extend',
+        'priority' => 490,
+    ],
 ];
