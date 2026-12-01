@@ -87,5 +87,22 @@ if ($hassiteconfig) {
         PARAM_URL
     ));
 
+    $settings->add(new admin_setting_heading(
+        'local_aiquizgen/learning_heading',
+        get_string('learning_heading', 'local_aiquizgen'), ''
+    ));
+    foreach (['enabletranscripts', 'enableassistant', 'enablelocalrerank'] as $name) {
+        $settings->add(new admin_setting_configcheckbox(
+            'local_aiquizgen/' . $name,
+            get_string($name, 'local_aiquizgen'),
+            get_string($name . '_desc', 'local_aiquizgen'), 0
+        ));
+    }
+    $settings->add(new admin_setting_configtext(
+        'local_aiquizgen/lectureworker',
+        get_string('lectureworker', 'local_aiquizgen'),
+        get_string('lectureworker_desc', 'local_aiquizgen'), '', PARAM_RAW_TRIMMED
+    ));
+
     $ADMIN->add('localplugins', $settings);
 }

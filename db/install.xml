@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="local/aiquizgen/db" VERSION="20261019" COMMENT="XMLDB file for Moodle local_aiquizgen">
+<XMLDB PATH="local/aiquizgen/db" VERSION="20261201" COMMENT="XMLDB file for Moodle local_aiquizgen">
   <TABLES>
     <TABLE NAME="local_aiquizgen_sessions" COMMENT="Tracks AI quiz generation sessions">
       <FIELDS>
@@ -38,6 +38,29 @@
         <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
         <KEY NAME="sessionid_fk" TYPE="foreign" FIELDS="sessionid" REFTABLE="local_aiquizgen_sessions" REFFIELDS="id"/>
       </KEYS>
+    </TABLE>
+    <TABLE NAME="local_aiquizgen_lecture" COMMENT="Reviewed course transcripts and imported source text">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="courseid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="cmid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="fileid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="contenthash" TYPE="char" LENGTH="40" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="kind" TYPE="char" LENGTH="12" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="status" TYPE="char" LENGTH="12" NOTNULL="true" SEQUENCE="false" DEFAULT="queued"/>
+        <FIELD NAME="language" TYPE="char" LENGTH="5" NOTNULL="true" SEQUENCE="false" DEFAULT="auto"/>
+        <FIELD NAME="body" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="source_uix" UNIQUE="true" FIELDS="fileid,contenthash,kind"/>
+        <INDEX NAME="course_status_ix" UNIQUE="false" FIELDS="courseid,status"/>
+        <INDEX NAME="cm_ix" UNIQUE="false" FIELDS="cmid"/>
+      </INDEXES>
     </TABLE>
   </TABLES>
 </XMLDB>

@@ -130,3 +130,7 @@ php admin/cli/purge_caches.php
 ## 📄 مجوز (License)
 این نرم‌افزار تحت پروانه عمومی همگانی گنو نگارش ۳ (GNU GPL v3) منتشر شده است.
 گروه رایانش دانشگاهی (Rayesh Company).
+
+## Learning modules 03 & 15 / ماژول‌های یادگیری ۳ و ۱۵
+
+This branch adds native course lecture transcription and a source-grounded student assistant to the same local_aiquizgen plugin. Both features are opt-in. See [installation, capabilities, architecture and validation](docs/MODULES_03_15.md). No Moodle core modifications or external AI API are required by the new modules.
