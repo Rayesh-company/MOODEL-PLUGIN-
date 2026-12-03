@@ -1,0 +1,82 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+// Licensed under the GNU General Public License, version 3 or later.
+
+namespace mod_rayeshassistant;
+
+use local_rayeshcore\course_knowledge;
+use moodle_exception;
+
+/** Returns exact, grounded course evidence in the configured teaching mode. */
+final class answer {
+    public const MAX_QUESTION_BYTES = 512;
+
+    /**
+     * Buffer an answer only after Moodle authorizes the exact native activity.
+     *
+     * @param int $cmid Moodle Assistant course-module ID
+     * @param string $question learner question
+     * @return array response status, mode and exact citations
+     */
+    public static function ask(int $cmid, string $question): array {
+        $question = trim($question);
+        $access = activity::require_view($cmid);
+        if ($question === '' || strlen($question) > self::MAX_QUESTION_BYTES || !mb_check_encoding($question, 'UTF-8')
+                || str_contains($question, "\0")) {
+            throw new moodle_exception('invalidquestion', 'mod_rayeshassistant');
+        }
+        $courseid = (int) $access['course']->id;
+        $instance = $access['instance'];
+        if (assessment_policy::blocks($courseid)) {
+            return self::outcome('protected', $instance->mode);
+        }
+        $publicationids = activity::publication_ids((int) $instance->id);
+        if (!$publicationids) {
+            return self::outcome('unavailable', $instance->mode);
+        }
+        $result = course_knowledge::search($courseid, $question, 3, $publicationids);
+        if ($result['status'] !== 'ready') {
+            return self::outcome('unavailable', $instance->mode);
+        }
+        return self::release_buffered($cmid, [
+            'status' => $result['hits'] ? 'grounded' : 'abstain',
+            'mode' => $instance->mode,
+            'citations' => $result['hits'],
+        ]);
+    }
+
+    /**
+     * Recheck native activity, actor and exact citations before releasing content.
+     *
+     * @param int $cmid Moodle Assistant course-module ID
+     * @param array $response provisional answer generated in this request
+     * @return array final authorized outcome
+     */
+    public static function release_buffered(int $cmid, array $response): array {
+        $access = activity::refresh_view($cmid);
+        if (!$access) {
+            return self::outcome('unavailable', $response['mode']);
+        }
+        $courseid = (int) $access['course']->id;
+        if (assessment_policy::blocks($courseid)) {
+            return self::outcome('protected', $access['instance']->mode);
+        }
+        if ($access['instance']->mode !== $response['mode']) {
+            return self::outcome('unavailable', $access['instance']->mode);
+        }
+        if (!$response['citations']) {
+            return $response;
+        }
+        $scope = activity::publication_ids((int) $access['instance']->id);
+        $citations = course_knowledge::reauthorize($courseid, $response['citations'], $scope);
+        if (count($citations) !== count($response['citations'])) {
+            return self::outcome('unavailable', $response['mode']);
+        }
+        return ['status' => 'grounded', 'mode' => $response['mode'], 'citations' => $citations];
+    }
+
+    /** @return array Explicit response carrying no private source text. */
+    public static function outcome(string $status, string $mode): array {
+        return ['status' => $status, 'mode' => $mode, 'citations' => []];
+    }
+}

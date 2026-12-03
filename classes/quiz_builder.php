@@ -69,11 +69,28 @@ class quiz_builder {
      * @param int $courseid
      * @param stdClass $category
      * @param array $qdata Array containing question definition.
+     * @param bool $plaintext use the reviewed plain-text publication contract
      * @return int Created question ID.
      */
-    public static function create_question(int $courseid, stdClass $category, array $qdata): int {
-        $context = context_course::instance($courseid);
+    public static function create_question(int $courseid, stdClass $category, array $qdata, bool $plaintext = false): int {
         $qtype = $qdata['qtype'] ?? 'multichoice';
+        $context = $plaintext ? \context::instance_by_id($category->contextid) : context_course::instance($courseid);
+        $format = $plaintext ? FORMAT_PLAIN : FORMAT_HTML;
+        if ($plaintext) {
+            if ($context->contextlevel !== CONTEXT_MODULE || (int) $context->get_course_context()->instanceid !== $courseid) {
+                throw new \moodle_exception('quizpublicationinvalid', 'local_aiquizgen');
+            }
+            if (!in_array($qtype, ['multichoice', 'truefalse', 'shortanswer', 'essay', 'match', 'ordering'], true)
+                    || !question_bank::is_qtype_installed($qtype) || !question_bank::qtype_enabled($qtype)) {
+                throw new \moodle_exception('quizpublicationunsupportedtype', 'local_aiquizgen');
+            }
+            $mark = $qdata['mark'] ?? null;
+            // Quiz stores the total and each attempt score at five decimal places.
+            if ((!is_int($mark) && !is_float($mark)) || !is_finite((float) $mark) || $mark <= 0 || $mark > 100
+                    || round((float) $mark, 5) !== (float) $mark || ($qdata['defaultmark'] ?? null) !== $mark) {
+                throw new \moodle_exception('quizpublicationinvalidmark', 'local_aiquizgen');
+            }
+        }
 
         $formdata = new stdClass();
         $formdata->category = $category->id . ',' . $context->id;
@@ -81,11 +98,11 @@ class quiz_builder {
         $formdata->name = $qdata['name'] ?? substr(strip_tags($qdata['questiontext']), 0, 80);
         $formdata->questiontext = [
             'text' => $qdata['questiontext'],
-            'format' => FORMAT_HTML,
+            'format' => $format,
         ];
         $formdata->generalfeedback = [
             'text' => $qdata['generalfeedback'] ?? '',
-            'format' => FORMAT_HTML,
+            'format' => $format,
         ];
         $formdata->defaultmark = $qdata['defaultmark'] ?? 1.0;
         $formdata->penalty = 0.3333333;
@@ -107,17 +124,17 @@ class quiz_builder {
                 $formdata->feedback = [];
 
                 foreach ($qdata['answers'] as $idx => $ans) {
-                    $formdata->answer[$idx] = ['text' => $ans['text'], 'format' => FORMAT_HTML];
+                    $formdata->answer[$idx] = ['text' => $ans['text'], 'format' => $format];
                     $formdata->fraction[$idx] = !empty($ans['iscorrect']) ? 1.0 : 0.0;
-                    $formdata->feedback[$idx] = ['text' => $ans['feedback'] ?? '', 'format' => FORMAT_HTML];
+                    $formdata->feedback[$idx] = ['text' => $ans['feedback'] ?? '', 'format' => $format];
                 }
                 break;
 
             case 'truefalse':
                 $isTrue = !empty($qdata['correctanswer']);
                 $formdata->correctanswer = $isTrue ? 1 : 0;
-                $formdata->feedbacktrue = ['text' => $qdata['feedbacktrue'] ?? 'Correct', 'format' => FORMAT_HTML];
-                $formdata->feedbackfalse = ['text' => $qdata['feedbackfalse'] ?? 'Incorrect', 'format' => FORMAT_HTML];
+                $formdata->feedbacktrue = ['text' => $qdata['feedbacktrue'] ?? 'Correct', 'format' => $format];
+                $formdata->feedbackfalse = ['text' => $qdata['feedbackfalse'] ?? 'Incorrect', 'format' => $format];
                 $formdata->showstandardinstruction = 0;
                 break;
 
@@ -127,9 +144,10 @@ class quiz_builder {
                 $formdata->fraction = [];
                 $formdata->feedback = [];
                 foreach ($qdata['acceptedanswers'] as $idx => $val) {
-                    $formdata->answer[$idx] = $val;
+                    // Moodle treats unescaped asterisks as wildcards in short answers.
+                    $formdata->answer[$idx] = $plaintext ? str_replace('*', '\\*', $val) : $val;
                     $formdata->fraction[$idx] = 1.0;
-                    $formdata->feedback[$idx] = ['text' => 'Correct', 'format' => FORMAT_HTML];
+                    $formdata->feedback[$idx] = ['text' => 'Correct', 'format' => $format];
                 }
                 break;
 
@@ -139,7 +157,7 @@ class quiz_builder {
                 $formdata->responsefieldlines = 15;
                 $formdata->attachments = 0;
                 $formdata->attachmentsrequired = 0;
-                $formdata->graderinfo = ['text' => $qdata['rubric'] ?? '', 'format' => FORMAT_HTML];
+                $formdata->graderinfo = ['text' => $qdata['rubric'] ?? '', 'format' => $format];
                 $formdata->responsetemplate = ['text' => '', 'format' => FORMAT_HTML];
                 break;
 
@@ -152,7 +170,7 @@ class quiz_builder {
                 $formdata->subquestions = [];
                 $formdata->subanswers = [];
                 foreach ($qdata['pairs'] as $idx => $pair) {
-                    $formdata->subquestions[$idx] = ['text' => $pair['question'], 'format' => FORMAT_HTML];
+                    $formdata->subquestions[$idx] = ['text' => $pair['question'], 'format' => $format];
                     $formdata->subanswers[$idx] = $pair['answer'];
                 }
                 break;
@@ -173,7 +191,7 @@ class quiz_builder {
                     $items = $qdata['items'] ?? $qdata['answers'] ?? [];
                     foreach ($items as $idx => $it) {
                         $itemtext = is_array($it) ? ($it['text'] ?? '') : (string)$it;
-                        $formdata->answer[$idx] = ['text' => $itemtext, 'format' => FORMAT_HTML];
+                        $formdata->answer[$idx] = ['text' => $itemtext, 'format' => $format];
                     }
                 } else {
                     // Fallback to multichoice if ordering plugin is not available.
@@ -222,7 +240,7 @@ class quiz_builder {
      * @param string $quizname
      * @param array $questionids
      * @param array $settings
-     * @return int The quiz module instance ID.
+     * @return array Native quiz instance and course-module IDs.
      */
     public static function create_quiz_with_questions(int $courseid, string $quizname, array $questionids, array $settings = []): array {
         global $DB;
@@ -239,12 +257,18 @@ class quiz_builder {
             'format' => FORMAT_HTML,
             'itemid' => 0,
         ];
-        $quizdata->visible = 1;
+        $quizdata->visible = $settings['visible'] ?? 1;
         $quizdata->visibleoncoursepage = 1;
+        if (isset($settings['availability'])) {
+            $quizdata->availability = $settings['availability'];
+        }
+        if (isset($settings['groupmode'])) {
+            $quizdata->groupmode = $settings['groupmode'];
+        }
 
-        $quizdata->timeopen = 0;
-        $quizdata->timeclose = 0;
-        $quizdata->timelimit = !empty($settings['timelimit']) ? intval($settings['timelimit']) * 60 : 0;
+        $quizdata->timeopen = $settings['timeopen'] ?? 0;
+        $quizdata->timeclose = $settings['timeclose'] ?? 0;
+        $quizdata->timelimit = $settings['timelimitseconds'] ?? (intval($settings['timelimit'] ?? 0) * 60);
         $quizdata->overduehandling = 'autosubmit';
         $quizdata->preferredbehaviour = $settings['preferredbehaviour'] ?? 'deferredfeedback';
         $quizdata->attempts = $settings['attempts'] ?? 1;
@@ -254,7 +278,19 @@ class quiz_builder {
         $quizdata->questionsperpage = $settings['questionsperpage'] ?? 1;
         $quizdata->shuffleanswers = 1;
         $quizdata->sumgrades = 0;
-        $quizdata->grade = 10;
+        $quizdata->grade = $settings['grade'] ?? 10;
+        if (isset($settings['feedback'])) {
+            $times = match ($settings['feedback']) {
+                'after_attempt' => ['immediately', 'open', 'closed'],
+                'after_close' => ['closed'],
+                default => [],
+            };
+            foreach ($times as $time) {
+                foreach (['attempt', 'correctness', 'maxmarks', 'marks', 'specificfeedback', 'generalfeedback', 'rightanswer'] as $field) {
+                    $quizdata->{$field . $time} = 1;
+                }
+            }
+        }
         $quizdata->quizpassword = '';
         $quizdata->password = '';
 
@@ -267,7 +303,7 @@ class quiz_builder {
 
         // Add questions as slots.
         foreach ($questionids as $qid) {
-            quiz_add_quiz_question($qid, $quiz, 0, 1.0);
+            quiz_add_quiz_question($qid, $quiz, 0, !empty($settings['usesavedmarks']) ? null : 1.0);
         }
 
         if (class_exists('\mod_quiz\quiz_settings')) {

@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "format": {
+    "mimeType": "audio/wav",
+    "codec": "pcm_s16le",
+    "sampleRateHz": 16000,
+    "channels": 1,
+    "bitsPerSample": 16
+  },
+  "tools": {
+    "espeakNg": "1.52.0",
+    "ffmpeg": "9.1-full_build-www.gyan.dev",
+    "ffprobe": "9.1-full_build-www.gyan.dev"
+  },
+  "recordings": [
+    {
+      "id": "persian-geometry",
+      "filename": "persian-geometry.wav",
+      "sha256": "0f38a624d96fa8167fefe6a992ba7ff5accab877648d322435f51aa519617cb3",
+      "bytes": 346764,
+      "durationMs": 10835,
+      "languages": [
+        "fa"
+      ],
+      "requestedRange": {
+        "startMs": 0,
+        "endMs": 10835
+      },
+      "segments": [
+        {
+          "startMs": 0,
+          "endMs": 5308,
+          "language": "fa",
+          "text": "برای یافتن مساحت دایره، شعاع را اندازه می‌گیریم."
+        },
+        {
+          "startMs": 5308,
+          "endMs": 10835,
+          "language": "fa",
+          "text": "مساحت دایره برابر با عدد پی ضربدر مربع شعاع است."
+        }
+      ],
+      "expectedTerms": [
+        {
+          "language": "fa",
+          "text": "مساحت دایره"
+        },
+        {
+          "language": "fa",
+          "text": "شعاع"
+        }
+      ],
+      "missingRanges": []
+    },
+    {
+      "id": "mixed-gradient",
+      "filename": "mixed-gradient.wav",
+      "sha256": "07cc0cff54931d695d872a41725d7aa588bbeefcceb14f2cf73fe142593de27f",
+      "bytes": 390572,
+      "durationMs": 12204,
+      "languages": [
+        "fa",
+        "en"
+      ],
+      "requestedRange": {
+        "startMs": 0,
+        "endMs": 12204
+      },
+      "segments": [
+        {
+          "startMs": 0,
+          "endMs": 3938,
+          "language": "fa",
+          "text": "مشتق آهنگ تغییر تابع را نشان می‌دهد."
+        },
+        {
+          "startMs": 5138,
+          "endMs": 8027,
+          "language": "en",
+          "text": "Gradient descent uses a learning rate."
+        },
+        {
+          "startMs": 8027,
+          "endMs": 12204,
+          "language": "fa",
+          "text": "نرخ یادگیری اندازهٔ گام را تعیین می‌کند."
+        }
+      ],
+      "expectedTerms": [
+        {
+          "language": "fa",
+          "text": "مشتق"
+        },
+        {
+          "language": "en",
+          "text": "Gradient descent"
+        },
+        {
+          "language": "en",
+          "text": "learning rate"
+        },
+        {
+          "language": "fa",
+          "text": "نرخ یادگیری"
+        }
+      ],
+      "missingRanges": [
+        {
+          "startMs": 3938,
+          "endMs": 5138
+        }
+      ]
+    }
+  ]
+}

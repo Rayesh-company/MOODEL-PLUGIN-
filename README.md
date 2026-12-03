@@ -1,6 +1,6 @@
 # 🎓 Moodle AI Quiz Generator Plugin (`local_aiquizgen`)
 
-افزونه پیشرفته، جامع و دانشگاهی آزمون‌ساز مودل متصل به موتور گردش کار **Mastra Agent Workflow** و زیرسیستم نیتیو هوش مصنوعی مودل (`core_ai`).
+افزونهٔ آزمون‌ساز دانشگاهی مودل با مسیرهای تولید AvalAI و گردش کار Mastra.
 
 ---
 
@@ -43,15 +43,15 @@
 
 ---
 
-## ⚡ معماری موتور دوگانه (Dual-Engine Architecture)
+## مسیر ارائه‌دهنده
 
-این افزونه مجهز به سیستم پیشرفته Fallback است:
-1. **موتور اصلی (Primary): Mastra Workflow Mode (`quiz-generation-v1`)**:
-   - مبتنی بر گراف جهت‌دار بدون دور (DAG).
-   - اجرای موازی تولید سوالات (`.parallel([generateMCQ, generateTrueFalse, generateEssay])`).
-   - ماندگاری وضعیت در PostgreSQL و مکانیزم `step.suspend()` تا زمان تأیید استاد.
-2. **موتور پشتیبان (Graceful Fallback): Moodle Native `core_ai`**:
-   - در صورت در دسترس نبودن سرور مسترا، فرآیند فوراً و بدون وقفه از طریق هوش مصنوعی داخلی مودل پردازش می‌شود.
+تولید در نصب تازه غیرفعال است. مدیر سایت می‌تواند یک مسیر از AvalAI یا گردش کاری Mastra را انتخاب کند. هر مسیر به نشانی HTTPS و اعتبارنامهٔ پیکربندی‌شده نیاز دارد. خطای سرویس در همان مسیر به کاربر گزارش می‌شود.
+
+## انتشار آزمون با Rayesh Core
+
+در نصب یکپارچه، پوشهٔ `plugins/local/rayeshcore` را به عنوان افزونهٔ جداگانه در `public/local/rayeshcore` مودل مستقر کنید. استاد از استودیوی رایش منبع را ثبت می‌کند و پیش‌نویس آزمون را در کتابخانه بررسی می‌کند. بازبین نسخهٔ مشخص را تأیید می‌کند. کاربر دارای مجوز انتشار بخش درس، بانک سؤال، مخاطب و شیوهٔ نمره‌دهی را تعیین می‌کند. سامانه ابتدا آزمون را به صورت پنهان در مودل می‌سازد و پس از بررسی دوبارهٔ مجوزها و تنظیمات آن را نمایش می‌دهد.
+
+در نصب دارای Core، آزمون‌های پیشین از کتابخانهٔ رایش و گزارش‌ها از خود آزمون یا کارنامهٔ مودل در دسترس کاربران مجاز قرار می‌گیرند. مراحل نصب و استفادهٔ زیر مربوط به حالت مستقل آزمون‌ساز است. برای راه‌اندازی پردازش محلی و بازآزمایی، [راهنمای آزمون و حفظ سوابق](docs/qualification/README.md) را ببینید.
 
 ---
 
@@ -59,7 +59,7 @@
 
 ```
 public/local/aiquizgen/
-├── version.php                  # نگارش پلاگین و نیازمندی‌ها (Moodle 4.5+ / 6.0dev)
+├── version.php                  # نگارش پلاگین و حداقل نسخه (Moodle 5.3.0)
 ├── lib.php                      # توابع عمومی و هوک‌های ناوبری
 ├── settings.php                 # تنظیمات پلاگین در مدیریت سایت
 ├── view.php                     # صفحه اصلی آزمون‌ساز و داشبورد مانیتورینگ
@@ -71,7 +71,7 @@ public/local/aiquizgen/
 ├── classes/
 │   ├── hook_callbacks.php       # اجرای افزودن تب به ناوبری مودل
 │   ├── quiz_builder.php         # ثبت سوالات در Question Bank و ساخت mod_quiz
-│   ├── ai_service.php           # دیسپچر موتور دوگانه (Mastra Workflow + core_ai)
+│   ├── ai_service.php           # انتخاب و فراخوانی مسیر پیکربندی‌شده
 │   ├── text_extractor.php       # استخراج‌کننده بدون وابستگی متن از PDF, DOCX, PPTX
 │   └── external/                # وب‌سرویس‌های AJAX
 │       ├── scan_resources.php   # اسکن منابع و فایل‌های درس
@@ -97,10 +97,14 @@ public/local/aiquizgen/
 
 ## 🚀 نحوه نصب و راه‌اندازی (Installation)
 
+حداقل نسخهٔ ثبت‌شده برای نصب، Moodle 5.3.0 است. محیط آزمون Rayesh بر پایهٔ Moodle 5.3.1 است. [راهنمای آزمون و حفظ سوابق](docs/qualification/README.md)
+
 ### ۱. نصب افزونه در مودل
 پوشه افزونه را در مسیر `local/aiquizgen` مودل کلون یا مستقر نمایید:
 ```bash
-git clone https://github.com/Rayesh-company/MOODEL-PLUGIN-.git public/local/aiquizgen
+git clone https://github.com/Rayesh-company/MOODEL-PLUGIN-.git /path/outside-webroot/rayesh
+mkdir -p public/local/aiquizgen
+git -C /path/outside-webroot/rayesh archive HEAD amd classes db lang templates lib.php publish.php settings.php version.php view.php | tar -xf - -C public/local/aiquizgen
 ```
 
 ### ۲. ارتقای دیتابیس و پاکسازی کش
@@ -113,8 +117,8 @@ php admin/cli/purge_caches.php
 ### ۳. تنظیمات مدیریت (Site Administration)
 به مسیر زیر بروید:
 > **مدیریت سایت** ← **پلاگین‌ها** ← **پلاگین‌های محلی** ← **آزمون‌ساز هوشمند**
-- انتخاب موتور هوش مصنوعی (`mastra_hybrid` یا `moodle_ai`)
-- آدرس اندپوینت سرور مسترا (پیش‌فرض: `http://localhost:3000/api/workflows/quiz-generation-workflow`)
+- انتخاب یک مسیر هوش مصنوعی از `avalai` و `mastra_hybrid`
+- تنظیم نشانی HTTPS و اعتبارنامه برای مسیر مستقیم انتخاب‌شده
 - حداکثر سوالات قابل تولید
 
 ### ۴. استفاده در کلاس درس

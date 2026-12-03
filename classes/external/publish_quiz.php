@@ -12,6 +12,7 @@ use core_external\external_api;
 use core_external\external_function_parameters;
 use core_external\external_value;
 use context_course;
+use local_aiquizgen\legacy_workflow;
 use local_aiquizgen\quiz_builder;
 use moodle_url;
 
@@ -20,7 +21,7 @@ defined('MOODLE_INTERNAL') || die();
 require_once($CFG->libdir . '/externallib.php');
 
 /**
- * External API to publish teacher-approved questions and create the Moodle quiz.
+ * Standalone quiz generator publication endpoint.
  */
 class publish_quiz extends external_api {
 
@@ -52,6 +53,7 @@ class publish_quiz extends external_api {
         $context = context_course::instance($params['courseid']);
         self::validate_context($context);
         require_capability('local/aiquizgen:generate', $context);
+        legacy_workflow::require_available();
 
         $questions = json_decode($params['questionsjson'], true);
         if (empty($questions) || !is_array($questions)) {
@@ -85,33 +87,35 @@ class publish_quiz extends external_api {
             return $q['qtype'] ?? 'multichoice';
         }, $questions));
 
-        $sessionid = $DB->insert_record('local_aiquizgen_sessions', [
-            'courseid' => $params['courseid'],
-            'userid' => $USER->id,
-            'prompt' => '',
-            'difficulty' => 'standard',
-            'qtypes' => implode(',', $qtypes),
-            'targetqcount' => count($createdqids),
-            'status' => 'published',
-            'quizid' => $quizid,
-            'timecreated' => time(),
-            'timemodified' => time(),
-        ]);
-
-        foreach ($questions as $idx => $q) {
-            $qid = $createdqids[$idx] ?? null;
-            $DB->insert_record('local_aiquizgen_questions', [
-                'sessionid' => $sessionid,
-                'qtype' => $q['qtype'] ?? 'multichoice',
-                'questiontext' => $q['questiontext'] ?? '',
-                'questiondata' => json_encode($q, JSON_UNESCAPED_UNICODE),
-                'editedbyuser' => !empty($q['is_edited']) ? 1 : 0,
-                'repromptcount' => $q['reprompt_count'] ?? 0,
-                'moodlequestionid' => $qid,
+        legacy_workflow::write_sessions($params['courseid'], static function () use (
+            $DB, $USER, $params, $quizid, $qtypes, $createdqids, $questions,
+        ): void {
+            $sessionid = $DB->insert_record('local_aiquizgen_sessions', [
+                'courseid' => $params['courseid'],
+                'userid' => $USER->id,
+                'prompt' => '',
+                'difficulty' => 'standard',
+                'qtypes' => implode(',', $qtypes),
+                'targetqcount' => count($createdqids),
+                'status' => 'published',
+                'quizid' => $quizid,
                 'timecreated' => time(),
                 'timemodified' => time(),
             ]);
-        }
+            foreach ($questions as $index => $question) {
+                $DB->insert_record('local_aiquizgen_questions', [
+                    'sessionid' => $sessionid,
+                    'qtype' => $question['qtype'] ?? 'multichoice',
+                    'questiontext' => $question['questiontext'] ?? '',
+                    'questiondata' => json_encode($question, JSON_UNESCAPED_UNICODE),
+                    'editedbyuser' => !empty($question['is_edited']) ? 1 : 0,
+                    'repromptcount' => $question['reprompt_count'] ?? 0,
+                    'moodlequestionid' => $createdqids[$index] ?? null,
+                    'timecreated' => time(),
+                    'timemodified' => time(),
+                ]);
+            }
+        });
 
         return [
             'status' => true,

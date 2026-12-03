@@ -1,7 +1,7 @@
 # 🧠 Mastra Agent & Workflow Integration for Moodle Quiz Generator
 
 > **Architecture Specification & Technical Research**  
-> Connecting Mastra (`@mastra/core`) TypeScript Agentic Workflows with Moodle 6.0dev PHP Plugin (`local_aiquizgen`).
+> Prototype workflow design for a Mastra TypeScript service and the Moodle quiz plugin.
 
 ---
 
@@ -219,7 +219,7 @@ export const quizGenerationWorkflow = createWorkflow({
 1. **Teacher clicks "تولید هوشمند سوالات آزمون" in Moodle**:
    - Moodle PHP gathers selected files and calls Mastra:
      ```http
-     POST http://localhost:3000/api/workflows/quiz-generation-workflow/start
+     POST https://workflow.example/api/workflows/quiz-generation-workflow/start
      Content-Type: application/json
      
      {
@@ -242,7 +242,7 @@ export const quizGenerationWorkflow = createWorkflow({
 3. **Teacher clicks "تأیید نهایی استاد و ساخت آزمون در مودل"**:
    - Moodle sends the resume command:
      ```http
-     POST http://localhost:3000/api/workflows/quiz-generation-workflow/resume
+     POST https://workflow.example/api/workflows/quiz-generation-workflow/resume
      Content-Type: application/json
      
      {
@@ -259,8 +259,6 @@ export const quizGenerationWorkflow = createWorkflow({
 
 ---
 
-## 5. Graceful Fallback (Dual-Engine)
+## 5. Runtime provider configuration
 
-The plugin implements a seamless **Dual-Engine** strategy:
-- **Primary**: If `MASTRA_SERVER_URL` is set in Moodle Site Administration (`local_aiquizgen`), the plugin uses the Mastra Workflow engine for stateful, multi-step generation.
-- **Fallback**: If the Mastra server is unreachable or disabled, the plugin automatically falls back to Moodle's native `\core_ai\manager` without throwing an error to the teacher!
+The quiz plugin starts with generation disabled. To use Mastra, select it under Site Administration, then set the workflow's HTTPS base URL and bearer credential. Transport and provider failures are reported on the selected route.

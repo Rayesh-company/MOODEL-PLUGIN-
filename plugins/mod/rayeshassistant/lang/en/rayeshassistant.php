@@ -1,0 +1,56 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+// Licensed under the GNU General Public License, version 3 or later.
+
+$string['activityunavailable'] = 'This Assistant activity is unavailable to you.';
+$string['approvedsourceinfo'] = 'This Assistant uses approved course materials that you can access.';
+$string['assistantresponse'] = 'Assistant response';
+$string['ask'] = 'Ask';
+$string['question'] = 'Your question about the course';
+$string['invalidquestion'] = 'Enter a course question within 512 UTF-8 bytes.';
+$string['response_unavailable'] = 'Course evidence is unavailable right now. Try again when the approved materials are available.';
+$string['response_protected'] = 'The Assistant is paused for you during an eligible graded assessment. Return when your assessment access has ended.';
+$string['response_abstain'] = 'I could not find approved course evidence that answers this question.';
+$string['response_explain'] = 'These passages from the approved materials address your question.';
+$string['response_practice'] = 'Use these passages to explain the main idea in your own words, then compare your explanation with the source.';
+$string['citation'] = 'Open approved source at {$a}';
+$string['conversationhistory'] = 'Your conversation history';
+$string['historybusy'] = 'History settings are being updated. Try again.';
+$string['response_historyrestricted'] = 'The sources for this earlier response are no longer available to you.';
+$string['assessmentpolicy'] = 'Assessment protection';
+$string['currentmode'] = 'Teaching mode: {$a}';
+$string['invalidmode'] = 'Choose a supported teaching mode.';
+$string['invalidretention'] = 'Choose an allowed history retention period.';
+$string['invalidsources'] = 'Select up to 32 distinct, eligible approved publications from this course.';
+$string['invalidtitle'] = 'Enter a name of up to 255 characters.';
+$string['mode'] = 'Teaching mode';
+$string['mode_explain'] = 'Explain course material';
+$string['mode_practice'] = 'Practice course material';
+$string['modulename'] = 'Rayesh Assistant';
+$string['modulename_help'] = 'Configure an assistant for approved course materials and choose its teaching mode and history retention.';
+$string['modulenameplural'] = 'Rayesh Assistants';
+$string['nosources'] = 'No eligible course materials are available. An authorized teacher can index a published transcript in Rayesh Studio.';
+$string['pluginadministration'] = 'Rayesh Assistant settings';
+$string['pluginname'] = 'Rayesh Assistant';
+$string['privacy:metadata:turn'] = 'Private questions and their response history in a Rayesh Assistant activity.';
+$string['privacy:metadata:turn:assistantid'] = 'The Assistant activity where the question was asked.';
+$string['privacy:metadata:turn:userid'] = 'The user who asked the question.';
+$string['privacy:metadata:turn:question'] = 'The question written by the user.';
+$string['privacy:metadata:turn:status'] = 'Whether the Assistant found approved evidence for the question.';
+$string['privacy:metadata:turn:mode'] = 'The teaching mode used when answering the question.';
+$string['privacy:metadata:turn:citationsjson'] = 'Source references used to check current access when reviewing the response.';
+$string['privacy:metadata:turn:timecreated'] = 'When the question was accepted.';
+$string['protectactivequiz'] = 'This activity requires the course’s active assessment protection policy.';
+$string['rayeshassistant:addinstance'] = 'Add a Rayesh Assistant activity';
+$string['rayeshassistant:configure'] = 'Configure a Rayesh Assistant activity';
+$string['rayeshassistant:view'] = 'View a Rayesh Assistant activity';
+$string['retention'] = 'Maximum history retention';
+$string['retention_0'] = 'Save no history';
+$string['retention_7'] = '7 days';
+$string['retention_30'] = '30 days';
+$string['restoredsources'] = 'Restored source references';
+$string['restoredsources_help'] = 'Review the restored references in Rayesh Studio. Select materials here after they have been approved and indexed in this course.';
+$string['sources'] = 'Approved course materials';
+$string['sources_help'] = 'Select the published and indexed materials included in this Assistant. Moodle checks each learner’s access to each selection.';
+$string['teachingsettings'] = 'Teaching and privacy settings';
+$string['taskpurgehistory'] = 'Purge expired Rayesh Assistant conversations';

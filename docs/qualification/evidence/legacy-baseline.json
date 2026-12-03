@@ -1,0 +1,109 @@
+{
+    "schema": 1,
+    "courseid": 7,
+    "inventory": {
+        "quiz": {
+            "count": 1,
+            "sha256": "57cc40b9bc97f3736b8fa7f750852df6452ec76d2a4d8905e69f9eeff7c0df91"
+        },
+        "course_modules": {
+            "count": 1,
+            "sha256": "60bdf3909a754e55ccc507a3987952a20768f33b1fadafa9ea92d877382d3ff6"
+        },
+        "context": {
+            "count": 1,
+            "sha256": "61552c2a4bd6c8b993de0857948f859c7d6b57f634b9e9e12eea6bf9e80dfc54"
+        },
+        "quiz_slots": {
+            "count": 1,
+            "sha256": "2479bf59dc81ff2986ca9c8902ecd9ebc2bf7c9e8dd57ea00c22b1343d91099e"
+        },
+        "quiz_sections": {
+            "count": 1,
+            "sha256": "70402bd1f229e995992d9c9291754507114bc0d4e6c3b7e8c7e543852bbe4ff8"
+        },
+        "quiz_attempts": {
+            "count": 1,
+            "sha256": "11bea6883b1ccd4868c26cc4cea96d81a1e01e634ca12842b6a6db1deefd1633"
+        },
+        "question_usages": {
+            "count": 1,
+            "sha256": "a135fef9fb916b62f3d76f21415ccae33bf4ed578edb28ff6a24c2954074ad29"
+        },
+        "question_attempts": {
+            "count": 1,
+            "sha256": "5ec963182d5f452cd55c1305f8c4d8b7d518ff4c1636565e78dc87c540bd8172"
+        },
+        "question_attempt_steps": {
+            "count": 3,
+            "sha256": "67480d5ca1decd00efb0ba1d26276b70d46c592c4f330bae3f3abb87572d8c88"
+        },
+        "question_attempt_step_data": {
+            "count": 2,
+            "sha256": "fd0cf9dc5cd1fc5e08da6afb43fe23642330feb197f07738a7b11759b95484ae"
+        },
+        "question_references": {
+            "count": 1,
+            "sha256": "8b593da16e90bbce828330a82639c9acb48d4eb7338d91d830b7155d5de79e36"
+        },
+        "question_set_references": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "question_bank_entries": {
+            "count": 1,
+            "sha256": "fe3a9a7dbdbf454297cb5e0668cb3e6285229af8525f943c0127b6359a1aa7e4"
+        },
+        "question_versions": {
+            "count": 2,
+            "sha256": "f3b94929dfa6cb870fa4ed6ef5e1cbfc26f4b0aa448faf7561b9913b87e96843"
+        },
+        "question_categories": {
+            "count": 1,
+            "sha256": "f6da1cb5540f07180ba2f8642083963dfbc55c1d2ba6d04faf3e086167082bd7"
+        },
+        "question": {
+            "count": 2,
+            "sha256": "afc3795755f20c5bb0681900c3d6f3b6328fca254cb965eb9a835b3859a1282a"
+        },
+        "question_answers": {
+            "count": 4,
+            "sha256": "88d916a540c247d703b8509e2074d6586cf59a04ca09ba708d5f6c66cb01590c"
+        },
+        "question_hints": {
+            "count": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "quiz_grades": {
+            "count": 1,
+            "sha256": "bee4e31e3932a1e847ec24ed8ff3e5fcddf3065661ffdb72b5fa500f6f071458"
+        },
+        "grade_items": {
+            "count": 1,
+            "sha256": "cb1c244afdb3da5eb4e810ae802ad2ced6515d38ec78145059a6066ede8a9c8d"
+        },
+        "grade_grades": {
+            "count": 1,
+            "sha256": "f16b89703f0f640f416905d9b0fa10c22ca123608230d33b455e07ecb219ef79"
+        },
+        "grade_grades_history": {
+            "count": 1,
+            "sha256": "60e75520c629794eba4759ead1ebeece4dbeee013f5fd45015ac66d63e8bc7ce"
+        },
+        "local_aiquizgen_sessions": {
+            "count": 1,
+            "sha256": "63b5d9b14c4d223c5399eea1bbd81828445e3761f71bff9e0524d1f891408e44"
+        },
+        "local_aiquizgen_questions": {
+            "count": 1,
+            "sha256": "59ecbe82124ffcf0b191d312372ecfcbc8a5c71a3afbe6f4e63d536ca1ff833c"
+        }
+    },
+    "integrity": {
+        "quiz_without_course_module": 0,
+        "attempt_without_question_usage": 0,
+        "published_session_without_course_quiz": 0,
+        "mapped_question_without_version": 0,
+        "bank_entry_without_category": 0
+    }
+}

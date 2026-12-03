@@ -42,11 +42,11 @@ if ($hassiteconfig) {
         'local_aiquizgen/ai_engine',
         get_string('ai_engine', 'local_aiquizgen'),
         get_string('ai_engine_desc', 'local_aiquizgen'),
-        'avalai',
+        'disabled',
         [
+            'disabled' => get_string('engine_disabled', 'local_aiquizgen'),
             'avalai' => get_string('engine_avalai', 'local_aiquizgen'),
             'mastra_hybrid' => get_string('engine_mastra_hybrid', 'local_aiquizgen'),
-            'moodle_ai' => get_string('engine_moodle_ai', 'local_aiquizgen'),
         ]
     ));
 
@@ -54,7 +54,7 @@ if ($hassiteconfig) {
         'local_aiquizgen/avalai_api_key',
         get_string('avalai_api_key', 'local_aiquizgen'),
         get_string('avalai_api_key_desc', 'local_aiquizgen'),
-        'aa-6ZlvSSRsw9smYSEZFhqp90LzwmP2qDVSzVAlV8cqtdV24wpE'
+        ''
     ));
 
     $settings->add(new admin_setting_configtext(
@@ -83,8 +83,15 @@ if ($hassiteconfig) {
         'local_aiquizgen/mastra_endpoint',
         get_string('mastra_endpoint', 'local_aiquizgen'),
         get_string('mastra_endpoint_desc', 'local_aiquizgen'),
-        'http://localhost:3000/api/workflows/quiz-generation-workflow',
+        '',
         PARAM_URL
+    ));
+
+    $settings->add(new admin_setting_configpasswordunmask(
+        'local_aiquizgen/mastra_api_key',
+        get_string('mastra_api_key', 'local_aiquizgen'),
+        get_string('mastra_api_key_desc', 'local_aiquizgen'),
+        ''
     ));
 
     $ADMIN->add('localplugins', $settings);

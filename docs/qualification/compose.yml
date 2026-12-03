@@ -1,0 +1,68 @@
+name: rayesh-qualification
+services:
+  db:
+    image: docker.arvancloud.ir/library/mariadb@sha256:a8992b5e5404d11e03c54a31d0c1bdea3fd116d283aa6d1a627551f29045309b
+    command: [--character-set-server=utf8mb4, --collation-server=utf8mb4_unicode_ci]
+    environment:
+      MARIADB_DATABASE: moodle
+      MARIADB_USER: moodle
+      MARIADB_PASSWORD: ${RAYESH_FIXTURE_DB_PASSWORD:?Set a disposable database password}
+      MARIADB_RANDOM_ROOT_PASSWORD: '1'
+    volumes:
+      - database:/var/lib/mysql
+    healthcheck:
+      test: [CMD, healthcheck.sh, --connect, --innodb_initialized]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  web:
+    image: docker.arvancloud.ir/moodlehq/moodle-php-apache@sha256:514011c7f2cf58feb8f6bb8cbaabaaac74c52548b87e37202eadd167e5febc8f
+    environment:
+      APACHE_DOCUMENT_ROOT: /var/www/html/public
+      RAYESH_FIXTURE_DB_PASSWORD: ${RAYESH_FIXTURE_DB_PASSWORD:?Set a disposable database password}
+      RAYESH_FIXTURE_ADMIN_PASSWORD: ${RAYESH_FIXTURE_ADMIN_PASSWORD:?Set a disposable Moodle admin password}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - '127.0.0.1:8093:80'
+    volumes:
+      - moodlecode:/var/www/html
+      - type: bind
+        source: ../..
+        target: /var/www/html/public/local/aiquizgen
+        read_only: true
+      - type: bind
+        source: ../../plugins/local/rayeshcore
+        target: /var/www/html/public/local/rayeshcore
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../../plugins/mod/rayeshassistant
+        target: /var/www/html/public/mod/rayeshassistant
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./config.php.dist:/var/www/html/config.php:ro
+      - ./apache-rayesh.conf:/etc/apache2/conf-enabled/rayesh-qualification.conf:ro
+      - moodledata:/var/www/moodledata
+
+  import-moodle:
+    image: docker.arvancloud.ir/moodlehq/moodle-php-apache@sha256:514011c7f2cf58feb8f6bb8cbaabaaac74c52548b87e37202eadd167e5febc8f
+    profiles: [setup]
+    entrypoint: [tar, -xf, /tmp/moodle.tar, -C, /var/www/html]
+    volumes:
+      - moodlecode:/var/www/html
+      - type: bind
+        source: ${RAYESH_MOODLE_ARCHIVE:?Set the path to the v5.3.1 Git archive}
+        target: /tmp/moodle.tar
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  database:
+  moodlecode:
+  moodledata:

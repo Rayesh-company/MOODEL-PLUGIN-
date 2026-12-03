@@ -14,7 +14,8 @@ use core_external\external_single_structure;
 use core_external\external_multiple_structure;
 use core_external\external_value;
 use context_course;
-use context_module;
+use local_aiquizgen\course_source_files;
+use local_aiquizgen\legacy_workflow;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -38,57 +39,19 @@ class scan_resources extends external_api {
         $context = context_course::instance($params['courseid']);
         self::validate_context($context);
         require_capability('local/aiquizgen:generate', $context);
+        legacy_workflow::require_available();
 
-        $modinfo = get_fast_modinfo($params['courseid']);
-        $fs = get_file_storage();
         $resources = [];
-
-        // Scan mod_resource.
-        foreach ($modinfo->get_instances_of('resource') as $cm) {
-            if (!$cm->uservisible) {
-                continue;
-            }
-            $modctx = context_module::instance($cm->id);
-            $files = $fs->get_area_files($modctx->id, 'mod_resource', 'content', 0, 'sortorder DESC, id ASC', false);
-
-            foreach ($files as $file) {
-                if ($file->is_directory()) {
-                    continue;
-                }
-                $resources[] = [
-                    'id' => $file->get_id(),
-                    'filename' => $file->get_filename(),
-                    'filesize' => $file->get_filesize(),
-                    'filesizeformatted' => display_size($file->get_filesize()),
-                    'mimetype' => $file->get_mimetype(),
-                    'cmid' => $cm->id,
-                    'sectionname' => $cm->get_section_info()->name ?? ('Section ' . $cm->sectionnum),
-                ];
-            }
-        }
-
-        // Scan mod_folder.
-        foreach ($modinfo->get_instances_of('folder') as $cm) {
-            if (!$cm->uservisible) {
-                continue;
-            }
-            $modctx = context_module::instance($cm->id);
-            $files = $fs->get_area_files($modctx->id, 'mod_folder', 'content', 0, 'sortorder DESC, id ASC', false);
-
-            foreach ($files as $file) {
-                if ($file->is_directory()) {
-                    continue;
-                }
-                $resources[] = [
-                    'id' => $file->get_id(),
-                    'filename' => $file->get_filename(),
-                    'filesize' => $file->get_filesize(),
-                    'filesizeformatted' => display_size($file->get_filesize()),
-                    'mimetype' => $file->get_mimetype(),
-                    'cmid' => $cm->id,
-                    'sectionname' => $cm->get_section_info()->name ?? ('Section ' . $cm->sectionnum),
-                ];
-            }
+        foreach (course_source_files::list($params['courseid']) as [$cm, $file]) {
+            $resources[] = [
+                'id' => $file->get_id(),
+                'filename' => $file->get_filename(),
+                'filesize' => $file->get_filesize(),
+                'filesizeformatted' => display_size($file->get_filesize()),
+                'mimetype' => $file->get_mimetype(),
+                'cmid' => $cm->id,
+                'sectionname' => $cm->get_section_info()->name ?? ('Section ' . $cm->sectionnum),
+            ];
         }
 
         return [

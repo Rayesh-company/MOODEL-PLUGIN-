@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<XMLDB PATH="local/rayeshcore/db/schema" VERSION="20261201" COMMENT="Frozen XMLDB definition for upgrade 2026120105">
+  <TABLES>
+    <TABLE NAME="local_rayeshcore_release_auths" COMMENT="Immutable exact Moodle destination authorizations">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="approvalid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="authorizedby" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="settingsjson" TYPE="text" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="settingshash" TYPE="char" LENGTH="64" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="authorizationkey" TYPE="char" LENGTH="64" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+        <KEY NAME="approvalid" TYPE="foreign" FIELDS="approvalid" REFTABLE="local_rayeshcore_approvals" REFFIELDS="id"/>
+        <KEY NAME="authorizedby" TYPE="foreign" FIELDS="authorizedby" REFTABLE="user" REFFIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="authorizationkey" UNIQUE="true" FIELDS="authorizationkey"/>
+      </INDEXES>
+    </TABLE>
+  </TABLES>
+</XMLDB>

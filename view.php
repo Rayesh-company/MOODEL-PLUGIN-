@@ -14,6 +14,10 @@ $course = $DB->get_record('course', ['id' => $id], '*', MUST_EXIST);
 
 require_login($course);
 $context = context_course::instance($course->id);
+if (!\local_aiquizgen\legacy_workflow::available()) {
+    require_capability('local/rayeshcore:usestudio', $context);
+    redirect(new moodle_url('/local/rayeshcore/studio.php', ['id' => $course->id]));
+}
 require_capability('local/aiquizgen:generate', $context);
 
 $PAGE->set_course($course);

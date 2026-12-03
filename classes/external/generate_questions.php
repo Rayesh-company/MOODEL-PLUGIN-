@@ -14,6 +14,10 @@ use core_external\external_multiple_structure;
 use core_external\external_value;
 use context_course;
 use local_aiquizgen\ai_service;
+use local_aiquizgen\course_source_files;
+use local_aiquizgen\legacy_workflow;
+use local_aiquizgen\text_extractor;
+use moodle_exception;
 use stdClass;
 
 defined('MOODLE_INTERNAL') || die();
@@ -21,7 +25,7 @@ defined('MOODLE_INTERNAL') || die();
 require_once($CFG->libdir . '/externallib.php');
 
 /**
- * External API to generate questions via Moodle AI manager.
+ * External API to generate questions via the configured provider route.
  */
 class generate_questions extends external_api {
 
@@ -63,32 +67,32 @@ class generate_questions extends external_api {
         $context = context_course::instance($params['courseid']);
         self::validate_context($context);
         require_capability('local/aiquizgen:generate', $context);
+        legacy_workflow::require_available();
+        if ($params['fileids'] === []) {
+            throw new moodle_exception('source_required', 'local_aiquizgen');
+        }
 
         // Fetch course metadata to strictly anchor AI generation to the academic discipline.
         $course = $DB->get_record('course', ['id' => $params['courseid']], '*', MUST_EXIST);
         $coursename = format_string($course->fullname, true, ['context' => $context]);
         $coursesummary = clean_text($course->summary, FORMAT_HTML);
 
-        // Gather text excerpts from selected files using robust text extractor.
-        $fs = get_file_storage();
+        $files = course_source_files::resolve($params['courseid'], $params['fileids']);
         $excerpts = [];
-        foreach ($params['fileids'] as $fid) {
-            $file = $fs->get_file_by_id($fid);
-            if ($file && !$file->is_directory()) {
-                $extracted = \local_aiquizgen\text_extractor::extract_text($file, 6000);
-                if (!empty($extracted)) {
-                    $excerpts[] = "--- File: " . $file->get_filename() . " ---\n" . $extracted;
-                }
+        foreach ($files as $file) {
+            try {
+                $extracted = text_extractor::extract_text($file, 6000);
+            } catch (\file_exception) {
+                throw new moodle_exception('source_extraction_failed', 'local_aiquizgen');
             }
+            if (trim($extracted) === '') {
+                throw new moodle_exception('source_extraction_failed', 'local_aiquizgen');
+            }
+            $excerpts[] = "--- File: " . $file->get_filename() . " ---\n" . $extracted;
         }
         $resourcetext = implode("\n\n", $excerpts);
 
-        // Fallback: If no files were provided or no text could be extracted, provide course syllabus context.
-        if (trim($resourcetext) === '') {
-            $resourcetext = "[Course Subject: " . $coursename . "]\n" . (!empty($coursesummary) ? "[Course Description: " . $coursesummary . "]" : "[Course material files provided no text streams; create questions testing core topics of " . $coursename . "]");
-        }
-
-        // Build prompt and dispatch to Moodle core_ai / AvalAI with subject guardrails.
+        // Build prompt for the configured provider route.
         $systemprompt = ai_service::build_system_prompt(
             $resourcetext,
             $params['prompt'],
@@ -111,7 +115,8 @@ class generate_questions extends external_api {
         $session->status = 'generating';
         $session->timecreated = time();
         $session->timemodified = time();
-        $sessionid = $DB->insert_record('local_aiquizgen_sessions', $session);
+        $sessionid = legacy_workflow::write_sessions($session->courseid,
+            static fn() => $DB->insert_record('local_aiquizgen_sessions', $session));
 
         $mastrapayload = [
             'courseId' => $params['courseid'],
@@ -126,23 +131,27 @@ class generate_questions extends external_api {
             'language' => $params['lang'],
         ];
 
-        $questions = ai_service::execute_generation($context->id, $USER->id, $mastrapayload, $systemprompt);
+        $questions = ai_service::execute_generation($mastrapayload, $systemprompt);
 
-        // Save generated questions to session.
-        foreach ($questions as $q) {
-            $record = new stdClass();
-            $record->sessionid = $sessionid;
-            $record->qtype = $q['qtype'] ?? 'multichoice';
-            $record->questiontext = $q['questiontext'] ?? '';
-            $record->questiondata = json_encode($q);
-            $record->editedbyuser = 0;
-            $record->repromptcount = 0;
-            $record->timecreated = time();
-            $record->timemodified = time();
-            $DB->insert_record('local_aiquizgen_questions', $record);
-        }
-
-        $DB->set_field('local_aiquizgen_sessions', 'status', 'ready', ['id' => $sessionid]);
+        legacy_workflow::write_sessions($session->courseid, static function () use ($DB, $session, $sessionid, $questions): void {
+            $scope = ['id' => $sessionid, 'courseid' => $session->courseid, 'userid' => $session->userid, 'status' => 'generating'];
+            if (!$DB->record_exists('local_aiquizgen_sessions', $scope)) {
+                throw new moodle_exception('privacy:sessionerased', 'local_aiquizgen');
+            }
+            foreach ($questions as $question) {
+                $DB->insert_record('local_aiquizgen_questions', (object) [
+                    'sessionid' => $sessionid,
+                    'qtype' => $question['qtype'] ?? 'multichoice',
+                    'questiontext' => $question['questiontext'] ?? '',
+                    'questiondata' => json_encode($question),
+                    'editedbyuser' => 0,
+                    'repromptcount' => 0,
+                    'timecreated' => time(),
+                    'timemodified' => time(),
+                ]);
+            }
+            $DB->set_field('local_aiquizgen_sessions', 'status', 'ready', $scope);
+        });
 
         return [
             'status' => true,

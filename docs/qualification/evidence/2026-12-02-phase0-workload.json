@@ -1,0 +1,68 @@
+{
+  "date": "2026-12-02",
+  "scope": "local-synthetic-qualification",
+  "runsPassed": 3,
+  "evidenceRun": 2,
+  "environment": {
+    "moodle": "5.3.1",
+    "moodleCommit": "cfe123f26fc7071981fe949cb16cd5a08a8234f1",
+    "php": "8.3.37",
+    "mariaDB": "11.4.13",
+    "postgreSQL": "17.11",
+    "node": "22.22.0",
+    "localRayeshCore": "2026120111",
+    "repositoryBase": "75aa81f05b7dee84b156d841fe6b70ce5548897b",
+    "backendTransport": "Moodle to verified HTTPS on Docker Desktop",
+    "workers": 1
+  },
+  "metrics": {
+    "courses": 3,
+    "draftsPerCourse": [
+      8,
+      8,
+      8
+    ],
+    "languages": {
+      "en": 12,
+      "fa": 12
+    },
+    "questionsPerDraft": 4,
+    "sourceBytes": [
+      1360,
+      5486,
+      16494
+    ],
+    "admittedRequestBytes": 194944,
+    "ninthActiveCourseJobRejected": true,
+    "queueBeforeOutage": 24,
+    "queueAfterApiRestart": 24,
+    "queueAfterWorkerDrain": 0,
+    "totalAttempts": 24,
+    "failed": 0,
+    "expiredLeases": 0,
+    "retryBacklog": 0,
+    "oldestQueuedSecondsAfterRestart": 6,
+    "sameInstallationAfterRestart": true,
+    "sameReceiptAfterExactRetry": true,
+    "reconcileDuringOutageMs": 46,
+    "outageThroughVerifiedRecoveryMs": 948,
+    "dispatchToQueuedMs": 2558,
+    "workerDrainMs": 1270,
+    "drainStartToMoodleTerminalMs": {
+      "min": 937,
+      "p50": 937,
+      "p95": 1270,
+      "max": 1270
+    },
+    "enqueueToMoodleTerminalMs": {
+      "min": 6911,
+      "p50": 7088,
+      "p95": 7233,
+      "max": 7237
+    },
+    "queueHoldAndOutageMs": 3391,
+    "totalScenarioMs": 8063,
+    "moodlePollIntervalMs": 100,
+    "workerDrainDeadlineMs": 30000
+  }
+}

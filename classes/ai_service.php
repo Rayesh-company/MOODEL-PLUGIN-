@@ -17,6 +17,15 @@ defined('MOODLE_INTERNAL') || die();
  */
 class ai_service {
 
+    /** @var int Maximum size in bytes of a provider request or response. */
+    private const MAX_PROVIDER_BYTES = 4194304;
+
+    /** @var int Time budget in seconds for provider connection and response. */
+    private const PROVIDER_TIMEOUT = 90;
+
+    /** @var string Fingerprint of the retired default credential, which older sites may have saved. */
+    private const RETIRED_AVALAI_KEY_SHA256 = '47a812f770f2b1b745f092fd6b707fddb0352251caa3a0d498ed1598317037db';
+
     /**
      * Builds the prompt instructing the LLM to output valid JSON for university questions.
      *
@@ -158,95 +167,19 @@ PROMPT;
     }
 
     /**
-     * Executes the AI generation action through Moodle core AI manager.
+     * Dispatches generation through the configured direct provider route.
      *
-     * @param int $contextid
-     * @param int $userid
-     * @param string $prompt
-     * @return array Decoded questions array.
-     */
-    public static function call_moodle_ai(int $contextid, int $userid, string $prompt): array {
-        $action = new \core_ai\aiactions\generate_text(
-            contextid: $contextid,
-            userid: $userid,
-            prompttext: $prompt,
-        );
-
-        $manager = \core\di::get(\core_ai\manager::class);
-        $response = $manager->process_action($action);
-
-        if (!$response->get_success()) {
-            $errmsg = method_exists($response, 'get_errormessage') ? $response->get_errormessage() : ($response->get_error() ?? 'Unknown AI error');
-            throw new \moodle_exception('ai_generation_failed', 'local_aiquizgen', '', $errmsg);
-        }
-
-        $rawtext = $response->get_response_data()['generatedcontent'] ?? '';
-
-        // Strip reasoning tags if present (e.g., DeepSeek <think>...</think>).
-        if (class_exists('\core_ai\helper')) {
-            $rawtext = \core_ai\helper::strip_reasoning_tags($rawtext);
-        }
-
-        // Clean any accidental markdown backticks.
-        $rawtext = preg_replace('/^```(?:json)?\s*/i', '', trim($rawtext));
-        $rawtext = preg_replace('/\s*```$/', '', $rawtext);
-
-        $decoded = json_decode($rawtext, true);
-        if (json_last_error() !== JSON_ERROR_NONE || empty($decoded['questions'])) {
-            // Attempt extraction of JSON substring if surrounded by prose.
-            if (preg_match('/\{[\s\S]*"questions"[\s\S]*\}/', $rawtext, $matches)) {
-                $decoded = json_decode($matches[0], true);
-            }
-        }
-
-        if (empty($decoded['questions'])) {
-            throw new \moodle_exception('json_parse_error', 'local_aiquizgen');
-        }
-
-        return $decoded['questions'];
-    }
-
-    /**
-     * Dispatches generation to AvalAI, Mastra Agent Workflow, or Moodle core_ai.
-     *
-     * @param int $contextid
-     * @param int $userid
      * @param array $payload
      * @param string $systemprompt
      * @return array Decoded questions array.
      */
-    public static function execute_generation(int $contextid, int $userid, array $payload, string $systemprompt): array {
-        $engine = get_config('local_aiquizgen', 'ai_engine');
-
-        // 1. Direct AvalAI API with DeepSeek / Flash models.
-        if ($engine === 'avalai' || empty($engine)) {
-            try {
-                return self::call_avalai_api($systemprompt);
-            } catch (\Throwable $e) {
-                // If Mastra is configured, try fallback, otherwise rethrow the real AvalAI error.
-                $endpoint = get_config('local_aiquizgen', 'mastra_endpoint');
-                if (empty($endpoint)) {
-                    throw $e;
-                }
-                debugging('AvalAI API error, attempting fallback to Mastra: ' . $e->getMessage(), DEBUG_DEVELOPER);
-            }
-        }
-
-        // 2. Mastra Agent Workflow.
-        $endpoint = get_config('local_aiquizgen', 'mastra_endpoint');
-        if ($engine === 'mastra_hybrid' && !empty($endpoint)) {
-            try {
-                $questions = self::call_mastra_workflow($endpoint, $payload);
-                if (!empty($questions)) {
-                    return $questions;
-                }
-            } catch (\Throwable $e) {
-                debugging('Mastra workflow unreachable, falling back to Moodle core_ai: ' . $e->getMessage(), DEBUG_DEVELOPER);
-            }
-        }
-
-        // 3. Fallback to Moodle core_ai.
-        return self::call_moodle_ai($contextid, $userid, $systemprompt);
+    public static function execute_generation(array $payload, string $systemprompt): array {
+        return match (get_config('local_aiquizgen', 'ai_engine')) {
+            'avalai' => self::call_avalai_api($systemprompt),
+            'mastra_hybrid' => self::call_mastra_workflow((string) get_config('local_aiquizgen', 'mastra_endpoint'), $payload),
+            'moodle_ai' => throw new \moodle_exception('ai_moodle_disabled', 'local_aiquizgen'),
+            default => throw new \moodle_exception('ai_route_unconfigured', 'local_aiquizgen'),
+        };
     }
 
     /**
@@ -257,8 +190,11 @@ PROMPT;
      * @return array
      */
     public static function call_avalai_api(string $systemprompt, string $model = ''): array {
-        $apikey = get_config('local_aiquizgen', 'avalai_api_key') ?: 'aa-6ZlvSSRsw9smYSEZFhqp90LzwmP2qDVSzVAlV8cqtdV24wpE';
-        $endpoint = get_config('local_aiquizgen', 'avalai_endpoint') ?: 'https://api.avalai.org/v1';
+        $apikey = trim((string) get_config('local_aiquizgen', 'avalai_api_key'));
+        if (hash_equals(self::RETIRED_AVALAI_KEY_SHA256, hash('sha256', $apikey))) {
+            throw new \moodle_exception('ai_route_unconfigured', 'local_aiquizgen');
+        }
+        $endpoint = (string) get_config('local_aiquizgen', 'avalai_endpoint');
         $model = !empty($model) ? $model : (get_config('local_aiquizgen', 'avalai_model') ?: 'deepseek-v4.1-flash');
 
         $payload = [
@@ -273,54 +209,22 @@ PROMPT;
             'max_tokens' => 4096,
         ];
 
-        $attempts = 0;
-        $maxattempts = 2;
-        $response = null;
-        $httpcode = 0;
-        $curlerror = '';
-
-        while ($attempts < $maxattempts) {
-            $attempts++;
-            $ch = curl_init();
-            curl_setopt($ch, CURLOPT_URL, rtrim($endpoint, '/') . '/chat/completions');
-            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($ch, CURLOPT_POST, true);
-            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($payload, JSON_UNESCAPED_UNICODE));
-            curl_setopt($ch, CURLOPT_HTTPHEADER, [
-                'Authorization: Bearer ' . $apikey,
-                'Content-Type: application/json',
-                'Accept: application/json',
-            ]);
-            curl_setopt($ch, CURLOPT_TIMEOUT, 120);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
-
-            $response = curl_exec($ch);
-            $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            $curlerror = curl_error($ch);
-            curl_close($ch);
-
-            if ($httpcode === 200 && !empty($response)) {
-                break;
-            }
-            if ($attempts < $maxattempts && ($httpcode === 429 || $httpcode >= 500)) {
-                sleep(2);
-                continue;
-            }
-        }
-
-        if ($httpcode !== 200 || empty($response)) {
-            throw new \moodle_exception('avalai_api_error', 'local_aiquizgen', '', "HTTP $httpcode: $curlerror $response");
-        }
-        $curlerror = curl_error($ch);
-        curl_close($ch);
-
-        if ($httpcode !== 200 || empty($response)) {
-            throw new \moodle_exception('avalai_api_error', 'local_aiquizgen', '', "HTTP $httpcode: $curlerror $response");
-        }
-
-        $result = json_decode($response, true);
+        [$result, $requestid] = self::request_provider($endpoint, '/chat/completions', $apikey, $payload, 'avalai_api_error');
         $rawtext = $result['choices'][0]['message']['content'] ?? '';
+        return self::parse_questions($rawtext, $requestid);
+    }
+
+    /**
+     * Parses the question list in a text-based generation result.
+     *
+     * @param mixed $rawtext Generated content.
+     * @param string $requestid Request identifier for a direct HTTP provider.
+     * @return array Questions.
+     */
+    private static function parse_questions(mixed $rawtext, string $requestid): array {
+        if (!is_string($rawtext) || strlen($rawtext) > self::MAX_PROVIDER_BYTES) {
+            throw new \moodle_exception('json_parse_error', 'local_aiquizgen', '', $requestid);
+        }
 
         // Strip reasoning tags if present (e.g., DeepSeek <think>...</think>).
         if (class_exists('\core_ai\helper')) {
@@ -334,17 +238,18 @@ PROMPT;
         $rawtext = preg_replace('/\s*```$/', '', $rawtext);
 
         $decoded = json_decode($rawtext, true);
-        if (json_last_error() !== JSON_ERROR_NONE || empty($decoded['questions'])) {
+        if (empty($decoded['questions'])) {
             if (preg_match('/\{[\s\S]*"questions"[\s\S]*\}/', $rawtext, $matches)) {
                 $decoded = json_decode($matches[0], true);
             }
         }
 
-        if (empty($decoded['questions'])) {
-            throw new \moodle_exception('json_parse_error', 'local_aiquizgen', '', substr($rawtext, 0, 500));
+        $questions = $decoded['questions'] ?? null;
+        if (!is_array($questions) || !array_is_list($questions) || $questions === []) {
+            throw new \moodle_exception('json_parse_error', 'local_aiquizgen', '', $requestid);
         }
 
-        return $decoded['questions'];
+        return $questions;
     }
 
     /**
@@ -355,38 +260,120 @@ PROMPT;
      * @return array
      */
     public static function call_mastra_workflow(string $endpoint, array $payload): array {
-        $client = new \core\http_client();
-        $response = $client->post($endpoint . '/start', [
-            'headers' => [
-                'Content-Type' => 'application/json',
-                'Accept' => 'application/json',
-            ],
-            'json' => [
-                'inputData' => $payload,
-            ],
-            'timeout' => 90,
-        ]);
-
-        if ($response->getStatusCode() !== 200) {
-            throw new \moodle_exception('mastra_http_error', 'local_aiquizgen', '', 'HTTP ' . $response->getStatusCode());
+        if ($payload === []) {
+            throw new \moodle_exception('mastra_reprompt_unsupported', 'local_aiquizgen');
         }
 
-        $body = (string) $response->getBody();
-        $result = json_decode($body, true);
-
-        // Mastra suspend payload returns { status: 'suspended', suspendPayload: { candidates: [...] } }
-        if (!empty($result['suspendPayload']['candidates'])) {
-            return $result['suspendPayload']['candidates'];
+        $apikey = (string) get_config('local_aiquizgen', 'mastra_api_key');
+        [$result, $requestid] = self::request_provider($endpoint, '/start', $apikey, ['inputData' => $payload], 'mastra_http_error');
+        $questions = $result['suspendPayload']['candidates'] ?? $result['results']['candidates'] ?? $result['finalQuestions'] ?? null;
+        if (!is_array($questions) || !array_is_list($questions) || $questions === []) {
+            throw new \moodle_exception('json_parse_error', 'local_aiquizgen', '', $requestid);
         }
 
-        if (!empty($result['results']['candidates'])) {
-            return $result['results']['candidates'];
+        return $questions;
+    }
+
+    /**
+     * Sends a bounded JSON request to a configured provider and returns its response.
+     *
+     * @param string $endpoint Administrator-configured base URL.
+     * @param string $path Fixed provider action path.
+     * @param string $apikey Configured bearer credential.
+     * @param array $payload JSON payload.
+     * @param string $errorcode Localized connection error.
+     * @return array{array, string} Decoded response and request identifier.
+     */
+    private static function request_provider(string $endpoint, string $path, string $apikey, array $payload, string $errorcode): array {
+        $endpoint = trim($endpoint);
+        $apikey = trim($apikey);
+        $parts = parse_url($endpoint);
+        if (
+            $apikey === '' || preg_match('/[\x00-\x20\x7f]/', $apikey) ||
+            filter_var($endpoint, FILTER_VALIDATE_URL) === false || strtolower($parts['scheme'] ?? '') !== 'https' ||
+            empty($parts['host']) || isset($parts['user']) || isset($parts['pass']) ||
+            isset($parts['query']) || isset($parts['fragment'])
+        ) {
+            throw new \moodle_exception('ai_route_unconfigured', 'local_aiquizgen');
         }
 
-        if (!empty($result['finalQuestions'])) {
-            return $result['finalQuestions'];
+        $body = json_encode($payload, JSON_UNESCAPED_UNICODE);
+        if ($body === false || strlen($body) > self::MAX_PROVIDER_BYTES) {
+            throw new \moodle_exception('ai_request_invalid', 'local_aiquizgen');
         }
 
-        return [];
+        $requestid = bin2hex(random_bytes(16));
+        $deadline = hrtime(true) + self::PROVIDER_TIMEOUT * 1000000000;
+        try {
+            $client = new \core\http_client();
+            $response = $client->post(rtrim($endpoint, '/') . $path, [
+                'headers' => [
+                    'Authorization' => 'Bearer ' . $apikey,
+                    'Content-Type' => 'application/json',
+                    'Accept' => 'application/json',
+                    'X-Request-ID' => $requestid,
+                ],
+                'body' => $body,
+                'verify' => true,
+                'allow_redirects' => false,
+                'http_errors' => false,
+                'connect_timeout' => 10,
+                'timeout' => self::PROVIDER_TIMEOUT,
+                'read_timeout' => 10,
+                'stream' => true,
+            ]);
+        } catch (\Exception) {
+            throw new \moodle_exception($errorcode, 'local_aiquizgen', '', "Request $requestid");
+        }
+
+        $stream = $response->getBody();
+        try {
+            $status = $response->getStatusCode();
+            if ($status !== 200) {
+                throw new \moodle_exception($errorcode, 'local_aiquizgen', '', "HTTP $status, request $requestid");
+            }
+            return [self::read_provider_response($stream, $deadline, $requestid), $requestid];
+        } finally {
+            $stream->close();
+        }
+    }
+
+    /**
+     * Reads the response while enforcing the byte limit.
+     *
+     * @param \Psr\Http\Message\StreamInterface $stream Provider response stream.
+     * @param int|float $deadline Monotonic deadline in nanoseconds.
+     * @param string $requestid Request identifier.
+     * @return array Decoded response.
+     */
+    private static function read_provider_response(
+        \Psr\Http\Message\StreamInterface $stream,
+        int|float $deadline,
+        string $requestid,
+    ): array {
+        $contents = '';
+        try {
+            while (!$stream->eof()) {
+                $chunk = $stream->read(min(8192, self::MAX_PROVIDER_BYTES + 1 - strlen($contents)));
+                if ($chunk === '') {
+                    break;
+                }
+                $contents .= $chunk;
+                if (strlen($contents) > self::MAX_PROVIDER_BYTES || hrtime(true) >= $deadline) {
+                    throw new \UnexpectedValueException();
+                }
+            }
+            if (!$stream->eof()) {
+                throw new \UnexpectedValueException();
+            }
+        } catch (\Exception) {
+            throw new \moodle_exception('json_parse_error', 'local_aiquizgen', '', $requestid);
+        }
+
+        $result = json_decode($contents, true);
+        if (!is_array($result)) {
+            throw new \moodle_exception('json_parse_error', 'local_aiquizgen', '', $requestid);
+        }
+        return $result;
     }
 }

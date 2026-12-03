@@ -13,6 +13,7 @@ use core_external\external_function_parameters;
 use core_external\external_value;
 use context_course;
 use local_aiquizgen\ai_service;
+use local_aiquizgen\legacy_workflow;
 
 defined('MOODLE_INTERNAL') || die();
 
@@ -32,7 +33,7 @@ class reprompt_question extends external_api {
     }
 
     public static function execute(int $courseid, string $currentquestionjson, string $instruction): array {
-        global $USER, $DB;
+        global $DB;
 
         $params = self::validate_parameters(self::execute_parameters(), [
             'courseid' => $courseid,
@@ -43,6 +44,7 @@ class reprompt_question extends external_api {
         $context = context_course::instance($params['courseid']);
         self::validate_context($context);
         require_capability('local/aiquizgen:generate', $context);
+        legacy_workflow::require_available();
 
         $course = $DB->get_record('course', ['id' => $params['courseid']], '*', MUST_EXIST);
         $coursename = format_string($course->fullname, true, ['context' => $context]);
@@ -66,7 +68,7 @@ OUTPUT INSTRUCTION:
 Output ONLY a single valid JSON object containing the updated question in the exact same schema. Wrap in {"questions": [ ...updated question... ]}. No markdown code fences and no surrounding prose.
 PROMPT;
 
-        $questions = ai_service::execute_generation($context->id, $USER->id, [], $prompt);
+        $questions = ai_service::execute_generation([], $prompt);
 
         return [
             'status' => true,

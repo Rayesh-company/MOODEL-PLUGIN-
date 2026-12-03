@@ -15,7 +15,9 @@ defined('MOODLE_INTERNAL') || die();
  * @param context $context
  */
 function local_aiquizgen_extend_settings_navigation(settings_navigation $settingsnav, context $context) {
-    global $CFG;
+    if (!\local_aiquizgen\legacy_workflow::available()) {
+        return;
+    }
 
     if ($context->contextlevel == CONTEXT_COURSE && $context->instanceid != SITEID) {
         if (has_capability('local/aiquizgen:generate', $context)) {

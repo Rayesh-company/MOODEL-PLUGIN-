@@ -138,7 +138,7 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
                         });
                         container.innerHTML = html;
                     } else {
-                        container.innerHTML = '<div class="p-3 text-center text-muted small">هیچ فایل یا منبع بارگذاری‌شده‌ای در این درس یافت نشد. می‌توانید نکات را به صورت دستی در کادر پایین وارد کنید.</div>';
+                        container.innerHTML = '<div class="p-3 text-center text-muted small">فایل قابل انتخابی در این درس پیدا نشد. یک فایل به درس اضافه کنید و فهرست را تازه کنید.</div>';
                     }
                 },
                 fail: function(err) {
@@ -151,14 +151,22 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
         generateQuestions: function() {
             const self = this;
             const btn = document.getElementById('btn-generate-ai');
-            const originalText = btn.innerHTML;
-            btn.disabled = true;
-            btn.innerHTML = 'در حال ارتباط با هسته هوش مصنوعی مودل... ⏳';
-
             const selectedFiles = [];
             document.querySelectorAll('.course-file-check:checked').forEach(c => {
                 selectedFiles.push(parseInt(c.value, 10));
             });
+            if (selectedFiles.length === 0) {
+                self.showStep(1);
+                Notification.addNotification({
+                    message: document.getElementById('quiz-source-required').textContent.trim(),
+                    type: 'error'
+                });
+                return;
+            }
+
+            const originalText = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = 'در حال ارتباط با سرویس تولید سوال... ⏳';
 
             const prompt = document.getElementById('teacher-custom-prompt') ? document.getElementById('teacher-custom-prompt').value : '';
             const qcount = parseInt(document.getElementById('input-qcount').value, 10);
