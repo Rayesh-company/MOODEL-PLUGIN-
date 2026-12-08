@@ -32,4 +32,6 @@ if ($hassiteconfig) {
     $settings->add(new admin_setting_configtextarea('local_rayeshcore/synthetic_media_hashes',
         get_string('mediahashes', 'local_rayeshcore'), get_string('mediahashesdesc', 'local_rayeshcore'), '', PARAM_RAW_TRIMMED));
     $ADMIN->add('localplugins', $settings);
+    $settings->add(new admin_setting_configcheckbox('local_rayeshcore/enablequizgenerator',
+        get_string('quizfromfile', 'local_rayeshcore'), get_string('quizgeneratorintegration', 'local_rayeshcore'), 0));
 }

@@ -72,3 +72,22 @@ Each workload also defaults to 2,048 admitted jobs across the service, 256 per i
 The operations response contains aggregate queue, retry, lease and capacity measures. Submitted bytes measure canonical request volume. Counts for `attempts24h` describe attempts on jobs admitted over the preceding 24 hours. Quota rejection counts cover the current UTC hour and the previous 23 hours, and expired buckets are pruned on quota rejection. Recent worker failures carry only course ID, job UUID, Attempt number, workload and a fixed code. Moodle's **Rayesh operations** page requires a system-level report capability and shows local job and Publication states even when the processing service is unreachable. The dedicated synthetic worker never dispatches to a provider. The local direct provider route separately exercises rejection and single-route behavior with `tests/fixtures/provider_route.php` in the repository root.
 
 Point `RAYESH_TEST_DATABASE_URL` at a disposable database named `rayesh_processing_fixture`, then run `npm test` and `npm run typecheck`. The integration tests create isolated schemas and exercise HTTP authentication, restart, concurrency, leases, cancellation, retries, quotas and exact-source reconciliation against real PostgreSQL.
+## Studio with AvalAI
+
+Run `python -m pip install -r backend/requirements-preparation.txt`, install FFmpeg on PATH, then run `./backend/start-local.ps1` from the plugin checkout. The script starts the adjacent Moodle Compose installation and a file-preparation worker. Moodle holds the provider credential in Quiz Generator settings. The worker reads it through the Moodle CLI inside the development web container. No model files are required.
+
+The teacher selects a course file and explicitly starts preparation. FFmpeg decodes audio, Gemini 3.8 Flash transcribes speech on AvalAI, and Moodle holds the timestamped draft for review. PDF pages with extractable text use their text layer. Pages without text go to Gemini as images. Teachers can generate quiz questions from prepared text or approve material for the course Assistant. The Assistant embeds approved passages and learner queries through AvalAI and displays eligible citations.
+
+### Rollout plan
+
+1. Save a current AvalAI credential and enable the quiz handoff in Rayesh Core settings.
+2. Run a short Persian MP3, an MP4 with speech across a minute boundary, a digital PDF and a scanned PDF. Check timestamp accuracy, page order, and empty or unreadable inputs.
+3. Generate and revise a quiz. Publish one excerpt, configure the Assistant, and confirm a student can retrieve the citation only while the release is available. Calibrate the initial cosine threshold of 0.45 against Persian course questions.
+4. Before a larger deployment, provision supervised workers and durable job checkpoints, measure provider quota and cost per recorded hour, and test recovery from throttling. This development runner streams one recording per worker and retries a failed file from its beginning.
+
+
+### Assistant chat model
+
+Assistant answer generation uses AvalAI `gpt-6-luna` with low reasoning effort and a 2,048-token completion limit. It receives the current question and up to three authorized course passages. Explain mode generates an explanation, while practice mode generates a hint and practice question. Insufficient evidence yields abstention. Moodle checks activity access, assessment protection and exact evidence access before and after generation. Provider failures produce an unavailable response.
+
+The current reply displays the generated explanation and numbered source passages. Retained history stores questions and source anchors and reconstructs source passages on replay. Generated explanations are displayed for the current request only.

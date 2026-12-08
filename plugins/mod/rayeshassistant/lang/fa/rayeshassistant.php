@@ -1,4 +1,6 @@
 <?php
+$string['generalknowledge'] = 'توضیح بر پایه دانش عمومی';
+$string['privacy:metadata:turn:answerjson'] = 'پاسخ آموزشی ذخیره‌شده و توضیح مبتنی بر دانش عمومی.';
 // This file is part of Moodle - http://moodle.org/
 // Licensed under the GNU General Public License, version 3 or later.
 
@@ -30,7 +32,7 @@ $string['mode_practice'] = 'تمرین مطالب درس';
 $string['modulename'] = 'دستیار رایش';
 $string['modulename_help'] = 'دستیاری برای مطالب تأییدشدهٔ درس بسازید و حالت آموزشی و زمان نگهداری تاریخچه را مشخص کنید.';
 $string['modulenameplural'] = 'دستیارهای رایش';
-$string['nosources'] = 'مطلب مجازی در دسترس نیست. استاد مجاز می‌تواند رونوشت منتشرشده را در استودیوی رایش نمایه‌سازی کند.';
+$string['nosources'] = 'مطلب تأییدشده و نمایه‌شده‌ای در دسترس نیست. در استودیوی رایش، استخراج متن سند یا تبدیل گفتار فایل را کامل کنید و سپس متن را بازبینی و تأیید کنید. فایل بارگذاری‌شده یا پردازش ناتمام در این فهرست نمایش داده نمی‌شود.';
 $string['pluginadministration'] = 'تنظیمات دستیار رایش';
 $string['pluginname'] = 'دستیار رایش';
 $string['privacy:metadata:turn'] = 'پرسش‌های خصوصی و تاریخچهٔ پاسخ‌های آن‌ها در فعالیت دستیار رایش.';
@@ -55,3 +57,12 @@ $string['sources'] = 'مطالب تأییدشدهٔ درس';
 $string['sources_help'] = 'مطالب منتشرشده و نمایه‌شدهٔ این دستیار را انتخاب کنید. مودل دسترسی هر فراگیر به این مطالب را بررسی می‌کند.';
 $string['teachingsettings'] = 'تنظیمات آموزش و حریم خصوصی';
 $string['taskpurgehistory'] = 'حذف گفت‌وگوهای منقضی‌شدهٔ دستیار رایش';
+
+$string['questionexample'] = 'مثلاً مفاهیم این هفته چه ارتباطی با هم دارند؟';
+$string['searchsources'] = 'جست‌وجوی منابع تأییدشده';
+$string['setupheading'] = 'منابع درس هنوز آماده نیستند';
+$string['setupteacher'] = 'تنظیمات را باز کنید و منابع تأییدشده‌ای را انتخاب کنید که فراگیران می‌توانند دربارهٔ آن‌ها سؤال بپرسند.';
+$string['setuplearner'] = 'برای پرسیدن سؤال، ابتدا مدرس باید منابع تأییدشدهٔ درس را به دستیار اضافه کند.';
+$string['setupaction'] = 'انتخاب منابع دستیار';
+$string['documentpage'] = 'صفحهٔ {$a->page}، بند {$a->paragraph}';
+$string['documentparagraph'] = 'بند {$a->paragraph}';

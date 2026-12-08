@@ -1,0 +1,86 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+    Licensed under the GNU General Public License, version 3 or later.
+}}
+<div class="rayesh-studio my-3">
+    <header class="pb-3 mb-4 border-bottom">
+        <h2 class="mb-1">{{#str}}pluginname, local_rayeshcore{{/str}}</h2>
+        <p class="text-body-secondary mb-0">{{#str}}studiopurpose, local_rayeshcore{{/str}}</p>
+    </header>
+    <div class="rayesh-studio-layout">
+        <div>
+            <section class="card mb-4" aria-labelledby="rayesh-select-heading">
+                <div class="card-body p-3 p-md-4">
+                    <h3 class="h5" id="rayesh-select-heading">{{#str}}studiochoosesource, local_rayeshcore{{/str}}</h3>
+                    {{#sourceerror}}<p class="alert alert-danger" role="alert">{{sourceerror}}</p>{{/sourceerror}}
+                    {{#sourceform}}
+                        <p class="text-body-secondary">{{#str}}studiochoosehelp, local_rayeshcore{{/str}}</p>
+                        {{{sourceform}}}
+                    {{/sourceform}}
+                    {{^sourceform}}
+                        <p class="mb-0">{{#str}}nosources, local_rayeshcore{{/str}}</p>
+                    {{/sourceform}}
+                    {{#addfileurl}}<a href="{{addfileurl}}">{{#str}}addcoursefile, local_rayeshcore{{/str}}</a>{{/addfileurl}}
+                </div>
+            </section>
+            {{#missingselection}}
+                <p class="alert alert-warning" role="status">{{#str}}sourceunavailable, local_rayeshcore{{/str}}</p>
+            {{/missingselection}}
+            {{#selected}}
+                <section id="rayesh-selected-source" class="card border-primary mb-4" aria-labelledby="rayesh-next-heading">
+                    <div class="card-body p-3 p-md-4">
+                        <p class="small text-body-secondary mb-2">{{#str}}studiosourcesaved, local_rayeshcore{{/str}}</p>
+                        <h3 class="h5 mb-1" id="rayesh-next-heading">{{name}}</h3>
+                        <p class="small text-body-secondary text-break" dir="auto">{{filename}}</p>
+                        <h4 class="h6">{{#str}}studionextheading, local_rayeshcore{{/str}}</h4>
+                        <p>{{nextstep}}</p>
+                        <div class="d-flex flex-wrap gap-2">
+                            {{#prepareurl}}
+                                {{#startpreparation}}
+                                    <form method="post" action="{{prepareurl}}">
+                                        <input type="hidden" name="id" value="{{courseid}}">
+                                        <input type="hidden" name="source" value="{{sourceid}}">
+                                        <input type="hidden" name="action" value="transcribe">
+                                        <input type="hidden" name="sesskey" value="{{sesskey}}">
+                                        <button class="btn btn-primary" type="submit">{{preparelabel}}</button>
+                                    </form>
+                                {{/startpreparation}}
+                                {{^startpreparation}}<a class="btn btn-primary" href="{{prepareurl}}">{{preparelabel}}</a>{{/startpreparation}}
+                            {{/prepareurl}}
+                            {{#nexturl}}
+                                <a class="btn btn-primary" href="{{nexturl}}">{{#str}}studiopickpackage, local_rayeshcore{{/str}}</a>
+                            {{/nexturl}}
+                            <a class="btn btn-outline-secondary" href="{{resourcelink}}">
+                                {{#isvideo}}{{#str}}studioopenvideo, local_rayeshcore{{/str}}{{/isvideo}}
+                                {{^isvideo}}{{#str}}studioopenfile, local_rayeshcore{{/str}}{{/isvideo}}
+                            </a>
+                        </div>
+                        {{#videourl}}
+                            <video class="rayesh-studio-video mt-3" controls playsinline preload="none" src="{{videourl}}"
+                                aria-label="{{name}}"></video>
+                        {{/videourl}}
+                    </div>
+                </section>
+            {{/selected}}
+        </div>
+        <aside>
+            {{#hasassistantlinks}}
+                <section class="card mb-3" aria-labelledby="rayesh-assistant-heading">
+                    <div class="card-body">
+                        <h3 class="h5" id="rayesh-assistant-heading">{{#str}}studioassistantheading, local_rayeshcore{{/str}}</h3>
+                        <p class="small text-body-secondary">{{#str}}studioassistanthelp, local_rayeshcore{{/str}}</p>
+                        <ul class="list-unstyled mb-0">
+                            {{#assistantlinks}}<li class="mb-1"><a href="{{url}}">{{label}}</a></li>{{/assistantlinks}}
+                        </ul>
+                    </div>
+                </section>
+            {{/hasassistantlinks}}
+            <details class="border rounded p-3">
+                <summary class="fw-semibold">{{#str}}studiotools, local_rayeshcore{{/str}}</summary>
+                <ul class="list-unstyled mt-3 mb-0">
+                    {{#tools}}<li class="mb-1"><a href="{{url}}">{{label}}</a></li>{{/tools}}
+                </ul>
+            </details>
+        </aside>
+    </div>
+</div>

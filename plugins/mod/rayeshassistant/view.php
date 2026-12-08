@@ -19,6 +19,8 @@ $PAGE->set_cacheable(false);
 $PAGE->set_title(format_string($instance->name, true, ['context' => $context]));
 $PAGE->set_heading(format_string($access['course']->fullname, true, ['context' => $context]));
 $PAGE->set_activity_record($instance);
+$courseid = (int) $access['course']->id;
+$canconfigure = has_all_capabilities(['moodle/course:manageactivities', 'mod/rayeshassistant:configure'], $context);
 $sources = activity::publication_ids((int) $instance->id);
 $question = '';
 $response = null;
@@ -38,33 +40,50 @@ if (data_submitted()) {
 }
 
 echo $OUTPUT->header();
+echo html_writer::start_div('rayesh-assistant my-3');
+echo html_writer::start_tag('header', ['class' => 'pb-3 mb-4 border-bottom']);
 echo $OUTPUT->heading(format_string($instance->name, true, ['context' => $context]));
-echo html_writer::tag('p', s(get_string('currentmode', 'mod_rayeshassistant',
-    get_string('mode_' . $instance->mode, 'mod_rayeshassistant'))));
-echo html_writer::tag('p', s(get_string($sources ? 'approvedsourceinfo' : 'nosources', 'mod_rayeshassistant')));
+echo html_writer::tag('p', s(get_string('mode_' . $instance->mode, 'mod_rayeshassistant')), ['class' => 'text-body-secondary mb-0']);
+echo html_writer::end_tag('header');
 if ($error) {
     echo html_writer::tag('p', s(get_string('invalidquestion', 'mod_rayeshassistant')),
         ['class' => 'alert alert-danger', 'role' => 'alert', 'id' => 'assistant-error', 'tabindex' => '-1', 'autofocus' => 'autofocus']);
 }
 if ($sources) {
-    echo html_writer::start_tag('form', ['method' => 'post', 'action' => (new moodle_url('/mod/rayeshassistant/view.php'))->out(false)]);
+    echo html_writer::start_tag('form', ['method' => 'post', 'action' => (new moodle_url('/mod/rayeshassistant/view.php'))->out(false),
+        'class' => 'card card-body p-3 p-md-4 mb-4']);
     foreach (['id' => $cmid, 'sesskey' => sesskey()] as $name => $value) {
         echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => $name, 'value' => $value]);
     }
-    echo html_writer::label(get_string('question', 'mod_rayeshassistant'), 'assistant-question');
+    echo html_writer::label(get_string('question', 'mod_rayeshassistant'), 'assistant-question', false, ['class' => 'fw-semibold']);
+    echo html_writer::tag('p', s(get_string('approvedsourceinfo', 'mod_rayeshassistant')),
+        ['class' => 'small text-body-secondary mb-2', 'id' => 'assistant-question-help']);
     $attributes = ['id' => 'assistant-question', 'name' => 'question', 'dir' => 'auto', 'rows' => 3,
-        'class' => 'form-control mb-3', 'required' => 'required', 'maxlength' => answer::MAX_QUESTION_BYTES];
+        'class' => 'form-control mb-3', 'required' => 'required', 'maxlength' => answer::MAX_QUESTION_BYTES,
+        'placeholder' => get_string('questionexample', 'mod_rayeshassistant'),
+        'aria-describedby' => $error ? 'assistant-error assistant-question-help' : 'assistant-question-help'];
     if ($error) {
-        $attributes += ['aria-invalid' => 'true', 'aria-describedby' => 'assistant-error'];
+        $attributes['aria-invalid'] = 'true';
     }
     echo html_writer::tag('textarea', s($question), $attributes);
-    echo html_writer::tag('button', s(get_string('ask', 'mod_rayeshassistant')), ['type' => 'submit', 'class' => 'btn btn-primary']);
+    echo html_writer::div(html_writer::tag('button', s(get_string('ask', 'mod_rayeshassistant')),
+        ['type' => 'submit', 'class' => 'btn btn-primary']));
     echo html_writer::end_tag('form');
+} else {
+    echo html_writer::start_tag('section', ['class' => 'card card-body p-3 p-md-4 mb-4']);
+    echo $OUTPUT->heading(get_string('setupheading', 'mod_rayeshassistant'), 3, 'h5');
+    echo html_writer::tag('p', s(get_string($canconfigure ? 'setupteacher' : 'setuplearner', 'mod_rayeshassistant')),
+        ['class' => $canconfigure ? '' : 'mb-0']);
+    if ($canconfigure) {
+        echo html_writer::div(html_writer::link(new moodle_url('/course/modedit.php', ['update' => $cmid, 'return' => 1]),
+            get_string('setupaction', 'mod_rayeshassistant'), ['class' => 'btn btn-primary']));
+    }
+    echo html_writer::end_tag('section');
 }
 if ($response !== null) {
     conversation_history::remember($cmid, $question, $response);
     $response = answer::release_buffered($cmid, $response);
-    echo answer_output::render($response);
+    echo html_writer::div(answer_output::render($response), 'card card-body p-3 p-md-4 mb-4');
 }
 $history = conversation_history::read($cmid);
 if ($history) {
@@ -77,4 +96,5 @@ if ($history) {
             ['class' => 'mb-3']);
     }
 }
+echo html_writer::end_div();
 echo $OUTPUT->footer();

@@ -35,6 +35,11 @@ if (data_submitted()) {
             $next = transcript_editor::save($courseid, $revisionid, $fields);
             redirect(new moodle_url($url, ['revision' => $next->id, 'saved' => true]));
         }
+        if ($action === 'index') {
+            \local_rayeshcore\course_knowledge::index_transcript_source($courseid, $revisionid);
+            redirect(new moodle_url('/local/rayeshcore/knowledge.php', ['id' => $courseid]),
+                get_string('courseknowledgeindexed', 'local_rayeshcore'));
+        }
         if ($action !== 'approve') {
             throw new moodle_exception('processinginvalid', 'local_rayeshcore');
         }
@@ -126,6 +131,9 @@ echo html_writer::tag('audio', html_writer::link($audio, get_string('transcripta
 echo html_writer::tag('p', s(get_string('transcriptrange', 'local_rayeshcore', $interval($draft['requestedRange']))), ['dir' => 'auto']);
 $editable = $canedit && $latest;
 $settings = ['en' => 'English', 'fa' => 'فارسی'];
+foreach ($draft['segments'] as $segment) {
+    $settings[$segment['language']] ??= $segment['language'];
+}
 if ($editable) {
     echo html_writer::start_tag('form', ['method' => 'post', 'action' => $url->out_omit_querystring()]);
     foreach ($params + ['sesskey' => sesskey()] as $name => $value) {
@@ -157,7 +165,7 @@ foreach (['segment' => $draft['segments'], 'gap' => $draft['coverage']['missingR
             $text = $fields[$id . 'text'] ?? $range['text'] ?? '';
             $defaultlanguage = $range['language'] ?? (current_language() === 'fa' ? 'fa' : 'en');
             $language = $fields[$id . 'language'] ?? $defaultlanguage;
-            if (!in_array($language, ['en', 'fa'], true)) {
+            if (!isset($settings[$language])) {
                 $language = $defaultlanguage;
             }
             echo html_writer::div(html_writer::label(get_string($isgap ? 'transcriptgaptext' : 'transcriptsegmenttext',
@@ -185,6 +193,10 @@ if ($editable) {
 if ($approval) {
     if ($status !== 'transcriptapproved') {
         echo html_writer::tag('p', s(get_string('transcriptapproved', 'local_rayeshcore')));
+    }
+    if ($canrelease && !empty($draft['localmedia'])) {
+        echo $OUTPUT->single_button(new moodle_url($url, ['action' => 'index']),
+            get_string('transcriptindexonly', 'local_rayeshcore'), 'post');
     }
     if ($canrelease && is_file(__DIR__ . '/publish_transcript.php')) {
         echo html_writer::link(new moodle_url('/local/rayeshcore/publish_transcript.php', $params),

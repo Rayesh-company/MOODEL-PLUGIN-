@@ -1,4 +1,8 @@
 <?php
+$string['preparevisuals'] = 'Extract video slide text';
+$string['videoslidetext'] = 'Sampled video slide text';
+$string['approvevisuals'] = 'Approve the sampled slide text for the Assistant';
+$string['visualcoverage'] = 'Slide text comes from sampled video frames. Review the timestamps and text before approval. Brief slides or diagrams may be missed.';
 // This file is part of Moodle - http://moodle.org/
 // Licensed under the GNU General Public License, version 3 or later.
 
@@ -146,9 +150,9 @@ $string['transcriptapprove'] = 'Approve this saved revision';
 $string['transcriptapproved'] = 'This transcript revision is approved.';
 $string['transcriptpublish'] = 'Release this transcript';
 $string['transcriptcaptions'] = 'Download WebVTT captions';
-$string['transcriptpublished'] = 'The approved transcript and captions were published.';
+$string['transcriptpublished'] = 'The transcript was published.';
 $string['transcriptpublicationinvalid'] = 'Moodle could not verify the transcript and captions for release.';
-$string['transcriptpublishpolicy'] = 'A release makes this exact transcript and its captions available to the selected audience.';
+$string['transcriptpublishpolicy'] = 'Publish one transcript file for the selected audience. You can also keep the transcript in Studio.';
 $string['transcriptsection'] = 'Destination course section';
 $string['transcriptaudience'] = 'Transcript audience';
 $string['transcriptdestinationempty'] = 'Choose a visible, unrestricted course section before releasing this transcript.';
@@ -273,3 +277,64 @@ $string['operationsprocessing'] = 'Processing health and usage';
 $string['operationspublications'] = 'Publications';
 $string['operationstotal'] = 'Total';
 $string['operationswindow'] = 'Usage covers the past 24 hours. Quota rejections use UTC hour buckets. Request bytes measure volume.';
+
+$string['studioaddassistant'] = 'Add a Rayesh Assistant';
+$string['studioapprovedrecording'] = 'Approved recording';
+$string['studioassistantheading'] = 'Set up the Assistant';
+$string['studioassistanthelp'] = 'Review and approve a transcript, add it to course knowledge, then select it in the Assistant settings.';
+$string['studiochoosehelp'] = 'Select a file from this course to save it as a source and see what you can do with it.';
+$string['studiochooseplaceholder'] = 'Choose a course file';
+$string['studiochoosesource'] = '1. Choose a course source';
+$string['studiocontinue'] = 'Continue with this file';
+$string['studioknowledgeaction'] = 'Prepare course knowledge';
+$string['studionextaudio'] = 'Choose a Learning Package for this recording, then set the transcript language and range.';
+$string['studionextheading'] = '2. What you can do next';
+$string['studionextmediaoff'] = 'Transcription is disabled on this site.';
+$string['studionextoffline'] = 'The Rayesh processing service needs to be configured before this file can be processed.';
+$string['studionextpermission'] = 'A teacher with access to Learning Packages can prepare this source.';
+$string['studionexttext'] = 'Choose a Learning Package to draft a quiz from this text.';
+$string['studionextunapproved'] = 'This recording is outside the approved test set. Transcription is available for approved test WAV recordings.';
+$string['studionextunsupported'] = 'Studio quiz drafts use plain-text files up to 40 KB. Transcription uses approved test WAV recordings.';
+$string['studionextvideo'] = 'You can play this video in Studio. MP4 transcription is unavailable. The Assistant uses published transcripts added to course knowledge.';
+$string['studioopenfile'] = 'Open course file';
+$string['studioopenvideo'] = 'Open course video';
+$string['studiopickpackage'] = 'Choose a Learning Package';
+$string['studiopurpose'] = 'Start with a course file. Studio will show which teaching materials you can create from it.';
+$string['studiosourcesaved'] = 'Source saved';
+$string['studiotools'] = 'Studio tools';
+$string['localknowledge'] = 'Use Moodle for new Assistant knowledge entries';
+$string['localknowledgedesc'] = 'Search approved text stored in Moodle using words from the question.';
+$string['studiochoosetranscription'] = 'Transcribe speech from this file, then review the text for your quiz or Assistant.';
+$string['studiodocumenthelp'] = 'Extract the readable text to prepare this source for teaching.';
+$string['preparefile'] = 'Extract and review text';
+$string['preparedtext'] = 'Extracted text';
+$string['preparationfailed'] = 'No readable text or speech was extracted. Check the file format and audio track, then retry.';
+$string['transcribefile'] = 'Transcribe with AvalAI';
+$string['preparingpercent'] = 'Extracting document text · {$a}% complete';
+$string['preparationproviderfailed'] = 'The text recognition provider could not complete the request after retries. Your completed pages are saved. Retry to resume; after extraction finishes, review and approve the text before selecting it in an Assistant.';
+$string['preparationprocessingfailed'] = 'File preparation stopped before completion. It is not ready for an Assistant. Retry preparation; if it fails again, ask the administrator to check the preparation job error.';
+$string['preparationconfigfailed'] = 'The preparation worker could not read the provider settings from Moodle. Completed pages are saved. Retry; if this persists, ask the administrator to check the worker connection to Moodle.';
+$string['quizfromfile'] = 'Create a quiz from this source';
+$string['reviewforassistant'] = 'Review excerpt {$a} for the Assistant';
+$string['quizgeneratorintegration'] = 'Allow the Quiz Generator to open independently and from Studio using the configured quiz provider.';
+$string['unreadableformat'] = 'This file can be opened in Moodle. To extract its contents, add a PDF, document, audio or video version to the course.';
+$string['prepareworkeroffline'] = 'The local preparation worker is offline. Your Moodle administrator can start it to process queued files.';
+$string['approvedocument'] = 'Approve this text for the course Assistant';
+$string['documentready'] = 'Document approved. Select it in the Assistant activity settings.';
+$string['addcoursefile'] = 'Add a file to this course';
+$string['openprepared'] = 'Open text and choose a tool';
+$string['viewpreparation'] = 'View progress';
+$string['studiopreparedhelp'] = 'Your text is ready. Open it to create a quiz or review it for the Assistant.';
+$string['studioprocessinghelp'] = 'Preparation is underway. You can reopen this source to check progress.';
+
+$string['avalaikeyneeded'] = 'Ask your Moodle administrator to enter an active AvalAI API key in Quiz Generator settings. Then reopen this file to prepare it.';
+$string['avalaiseconds'] = 'AvalAI transcription in progress · {$a} seconds processed';
+$string['cachedef_avalaivectors'] = 'AvalAI';
+
+$string['reviewwholetranscript'] = 'Review transcript';
+$string['transcriptformat'] = 'Transcript format';
+$string['transcriptformatplain'] = 'Plain text';
+$string['transcriptformattimestamped'] = 'Text with timestamps';
+$string['transcriptalreadyreleased'] = 'This transcript already has a course file.';
+$string['transcriptindexonly'] = 'Add to Assistant knowledge';
+$string['preparationmissingpages'] = 'No readable content was extracted from these pages. Review them before approving this material: {$a}';

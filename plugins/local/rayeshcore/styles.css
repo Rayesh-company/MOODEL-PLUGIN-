@@ -1,0 +1,29 @@
+.rayesh-studio {
+    max-inline-size: 72rem;
+    margin-inline: auto;
+}
+
+.rayesh-studio-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.5rem;
+}
+
+.rayesh-studio .mform select {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
+@media (min-width: 62rem) {
+    .rayesh-studio-layout {
+        grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    }
+}
+
+.rayesh-studio-video {
+    display: block;
+    inline-size: 100%;
+    max-block-size: 32rem;
+    aspect-ratio: 16 / 9;
+    background: #111;
+}

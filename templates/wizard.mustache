@@ -6,7 +6,7 @@
     the Free Software Foundation, either version 3 of the License, or
     (at your option) any later version.
 }}
-<div class="local-aiquizgen-container my-3" data-courseid="{{courseid}}" data-userid="{{userid}}" dir="rtl">
+<div class="local-aiquizgen-container my-3" data-courseid="{{courseid}}" data-studiofile="{{studiofile}}" data-userid="{{userid}}" dir="rtl">
     <div class="card shadow-sm border rounded-3 p-4">
         
         <!-- Header Info -->
@@ -68,6 +68,9 @@
             <div class="wizard-pane" id="pane-step-1">
                 <h5 class="fw-bold mb-2">انتخاب فایل‌ها و متون مرجع</h5>
                 <p class="text-muted small mb-3" id="quiz-source-required">{{#str}}source_required, local_aiquizgen{{/str}}</p>
+                {{#studiourl}}
+                    <p class="small mb-3"><a href="{{studiourl}}">{{#str}}prepare_pdf_in_studio, local_aiquizgen{{/str}}</a></p>
+                {{/studiourl}}
                 
                 <div class="card mb-3">
                     <div class="card-header bg-light d-flex justify-content-between align-items-center">

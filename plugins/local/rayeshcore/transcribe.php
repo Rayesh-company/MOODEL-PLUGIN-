@@ -28,7 +28,8 @@ $PAGE->set_pagelayout('incourse');
 $PAGE->set_title($heading);
 $PAGE->set_heading(format_string($course->fullname, true, ['context' => $context]));
 
-$selection = ['source' => 0, 'title' => '', 'language' => current_language() === 'fa' ? 'fa' : 'en', 'start' => 0, 'end' => 0];
+$selection = ['source' => optional_param('source', 0, PARAM_INT), 'title' => '',
+    'language' => current_language() === 'fa' ? 'fa' : 'en', 'start' => 0, 'end' => 0];
 $submission = bin2hex(random_bytes(24));
 $error = null;
 if (data_submitted()) {
@@ -64,6 +65,9 @@ foreach (source_registry::list_resources($courseid) as $resource) {
 }
 echo $OUTPUT->header();
 echo $OUTPUT->heading($heading);
+if (!data_submitted() && $selection['source'] && !isset($sources[$selection['source']])) {
+    echo $OUTPUT->notification(get_string('sourceunavailable', 'local_rayeshcore'), \core\output\notification::NOTIFY_WARNING);
+}
 echo html_writer::tag('p', html_writer::link($jobsurl, get_string('processingjobs', 'local_rayeshcore')));
 if ($error) {
     echo html_writer::tag('p', s(get_string($error, 'local_rayeshcore')),
@@ -78,7 +82,7 @@ if (!$sources) {
     foreach ($params + ['sesskey' => sesskey(), 'submission' => $submission] as $name => $value) {
         echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => $name, 'value' => $value]);
     }
-    $fields = ['source' => 'processingsource', 'title' => 'mediatitle', 'language' => 'quizdraftlanguage',
+    $fields = ['source' => 'studioapprovedrecording', 'title' => 'mediatitle', 'language' => 'quizdraftlanguage',
         'start' => 'mediastart', 'end' => 'mediaend'];
     foreach ($fields as $name => $label) {
         $id = 'rayesh-media-' . $name;
@@ -86,7 +90,9 @@ if (!$sources) {
         echo html_writer::label(get_string($label, 'local_rayeshcore'), $id);
         $options = match ($name) { 'source' => $sources, 'language' => ['en' => 'English', 'fa' => 'فارسی'], default => null };
         if ($options !== null) {
-            echo html_writer::select($options, $name, $selection[$name], false, ['id' => $id, 'class' => 'form-select']);
+            $choose = $name === 'source' && $selection[$name] && !isset($options[$selection[$name]]) ? get_string('choose') : false;
+            echo html_writer::select($options, $name, $selection[$name], $choose,
+                ['id' => $id, 'class' => 'form-select', 'required' => 'required']);
         } else {
             $attributes = $name === 'title' ? ['type' => 'text', 'maxlength' => 255]
                 : ['type' => 'number', 'min' => 0, 'max' => 60000, 'step' => 1];

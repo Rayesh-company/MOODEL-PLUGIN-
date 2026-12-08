@@ -25,6 +25,27 @@ final class mod_rayeshassistant_mod_form extends moodleform_mod {
         $form->addRule('name', null, 'required', null, 'client');
         $this->standard_intro_elements();
 
+        $form->addElement('header', 'materials', get_string('sources', 'mod_rayeshassistant'));
+        $form->setExpanded('materials');
+        $scope = course_knowledge::configuration_options($courseid);
+        if ($scope) {
+            $form->addElement('autocomplete', 'sourceids', get_string('sources', 'mod_rayeshassistant'), $scope,
+                ['multiple' => true, 'placeholder' => get_string('searchsources', 'mod_rayeshassistant')]);
+            $form->setType('sourceids', PARAM_INT);
+            $form->addHelpButton('sourceids', 'sources', 'mod_rayeshassistant');
+        } else {
+            $coursecontext = context_course::instance($courseid);
+            $help = s(get_string('nosources', 'mod_rayeshassistant'));
+            if (has_capability('local/rayeshcore:release', $coursecontext)) {
+                $help .= ' ' . html_writer::link(new moodle_url('/local/rayeshcore/knowledge.php', ['id' => $courseid]),
+                    get_string('studioknowledgeaction', 'local_rayeshcore'));
+            } else if (has_capability('local/rayeshcore:usestudio', $coursecontext)) {
+                $help .= ' ' . html_writer::link(new moodle_url('/local/rayeshcore/studio.php', ['id' => $courseid]),
+                    get_string('pluginname', 'local_rayeshcore'));
+            }
+            $form->addElement('static', 'nosources', get_string('sources', 'mod_rayeshassistant'),
+                $help);
+        }
         $form->addElement('header', 'settings', get_string('teachingsettings', 'mod_rayeshassistant'));
         $modes = [];
         foreach (activity::modes() as $mode) {
@@ -32,15 +53,6 @@ final class mod_rayeshassistant_mod_form extends moodleform_mod {
         }
         $form->addElement('select', 'mode', get_string('mode', 'mod_rayeshassistant'), $modes);
         $form->setDefault('mode', 'explain');
-        $scope = course_knowledge::configuration_options($courseid);
-        if ($scope) {
-            $form->addElement('select', 'sourceids', get_string('sources', 'mod_rayeshassistant'), $scope, ['multiple' => 'multiple']);
-            $form->setType('sourceids', PARAM_INT);
-            $form->addHelpButton('sourceids', 'sources', 'mod_rayeshassistant');
-        } else {
-            $form->addElement('static', 'nosources', get_string('sources', 'mod_rayeshassistant'),
-                get_string('nosources', 'mod_rayeshassistant'));
-        }
         if ($this->context instanceof context_module) {
             $cm = get_coursemodule_from_id('rayeshassistant', $this->context->instanceid, $courseid);
             if ($cm && $DB->record_exists(restore_scope::TABLE, ['assistantid' => $cm->instance])) {

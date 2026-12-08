@@ -29,6 +29,8 @@ require_once($CFG->libdir . '/externallib.php');
  */
 class generate_questions extends external_api {
 
+    private const SOURCE_EXCERPT_CHARS = 6000;
+
     public static function execute_parameters(): external_function_parameters {
         return new external_function_parameters([
             'courseid' => new external_value(PARAM_INT, 'Course ID', VALUE_REQUIRED),
@@ -78,17 +80,36 @@ class generate_questions extends external_api {
         $coursesummary = clean_text($course->summary, FORMAT_HTML);
 
         $files = course_source_files::resolve($params['courseid'], $params['fileids']);
+        $hasstudio = (bool) get_config('local_rayeshcore', 'version');
         $excerpts = [];
         foreach ($files as $file) {
+            $filename = $file->get_filename();
+            $ispdf = strtolower(pathinfo($filename, PATHINFO_EXTENSION)) === 'pdf';
             try {
-                $extracted = text_extractor::extract_text($file, 6000);
+                if ($hasstudio &&
+                        (\local_rayeshcore\source_preparation::is_media($file->get_mimetype(), $file->get_filename())
+                        || \local_rayeshcore\source_preparation::uses_ocr($file->get_filename()))) {
+                    $extracted = \local_rayeshcore\source_preparation::quiz_text($courseid, $file);
+                    if ($ispdf) {
+                        $extracted = text_extractor::clean_text($extracted, self::SOURCE_EXCERPT_CHARS);
+                        if ($extracted === '') {
+                            $extracted = text_extractor::extract_text($file, self::SOURCE_EXCERPT_CHARS);
+                        }
+                    }
+                } else {
+                    $extracted = text_extractor::extract_text($file, self::SOURCE_EXCERPT_CHARS);
+                }
             } catch (\file_exception) {
-                throw new moodle_exception('source_extraction_failed', 'local_aiquizgen');
+                throw new moodle_exception('source_extraction_failed', 'local_aiquizgen', '', $filename);
             }
             if (trim($extracted) === '') {
-                throw new moodle_exception('source_extraction_failed', 'local_aiquizgen');
+                if ($hasstudio && $ispdf && $file->get_component() === 'mod_resource' && has_all_capabilities(
+                        ['local/rayeshcore:usestudio', 'local/rayeshcore:manageartifacts'], $context)) {
+                    throw new moodle_exception('source_pdf_preparation_required', 'local_aiquizgen', '', $filename);
+                }
+                throw new moodle_exception('source_extraction_failed', 'local_aiquizgen', '', $filename);
             }
-            $excerpts[] = "--- File: " . $file->get_filename() . " ---\n" . $extracted;
+            $excerpts[] = "--- File: " . $filename . " ---\n" . $extracted;
         }
         $resourcetext = implode("\n\n", $excerpts);
 
@@ -131,7 +152,16 @@ class generate_questions extends external_api {
             'language' => $params['lang'],
         ];
 
-        $questions = ai_service::execute_generation($mastrapayload, $systemprompt);
+        try {
+            $questions = ai_service::execute_generation($mastrapayload, $systemprompt);
+        } catch (moodle_exception $exception) {
+            legacy_workflow::write_sessions($session->courseid, static function () use ($DB, $session, $sessionid): void {
+                $DB->set_field('local_aiquizgen_sessions', 'status', 'failed', [
+                    'id' => $sessionid, 'courseid' => $session->courseid, 'userid' => $session->userid, 'status' => 'generating',
+                ]);
+            });
+            throw $exception;
+        }
 
         legacy_workflow::write_sessions($session->courseid, static function () use ($DB, $session, $sessionid, $questions): void {
             $scope = ['id' => $sessionid, 'courseid' => $session->courseid, 'userid' => $session->userid, 'status' => 'generating'];

@@ -46,5 +46,15 @@ function xmldb_rayeshassistant_upgrade(int $oldversion): bool {
         upgrade_mod_savepoint(true, 2026120203, 'rayeshassistant');
     }
 
+    if ($oldversion < 2026120701) {
+        $manager = $DB->get_manager();
+        $table = new xmldb_table('rayeshassistant_turn');
+        $field = new xmldb_field('answerjson', XMLDB_TYPE_TEXT, null, null, null, null, null, 'citationsjson');
+        if (!$manager->field_exists($table, $field)) {
+            $manager->add_field($table, $field);
+        }
+        upgrade_mod_savepoint(true, 2026120701, 'rayeshassistant');
+    }
+
     return true;
 }

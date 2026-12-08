@@ -124,19 +124,19 @@ define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
                 args: { courseid: courseId },
                 done: function(response) {
                     if (response.status && response.files && response.files.length > 0) {
-                        let html = '';
+                        const selected = Number(container.closest('[data-studiofile]')?.dataset.studiofile || 0);
+                        container.replaceChildren();
                         response.files.forEach(f => {
-                            html += `
-                                <label class="list-group-item d-flex justify-content-between align-items-center py-2 px-3">
-                                    <div class="d-flex align-items-center gap-2">
-                                        <input class="form-check-input course-file-check" type="checkbox" value="${f.id}" checked>
-                                        <span class="small fw-bold">${f.filename}</span>
-                                    </div>
-                                    <span class="badge bg-light text-muted border">${f.filesizeformatted}</span>
-                                </label>
-                            `;
+                            const row = document.createElement('label');
+                            row.className = 'list-group-item d-flex align-items-center gap-2';
+                            const checkbox = document.createElement('input');
+                            checkbox.className = 'form-check-input course-file-check';
+                            checkbox.type = 'checkbox';
+                            checkbox.value = f.id;
+                            checkbox.checked = !selected || selected === Number(f.id);
+                            row.append(checkbox, document.createTextNode(f.filename + ' · ' + f.filesizeformatted));
+                            container.append(row);
                         });
-                        container.innerHTML = html;
                     } else {
                         container.innerHTML = '<div class="p-3 text-center text-muted small">فایل قابل انتخابی در این درس پیدا نشد. یک فایل به درس اضافه کنید و فهرست را تازه کنید.</div>';
                     }

@@ -27,17 +27,19 @@ $PAGE->set_heading(format_string($course->fullname, true, ['context' => $context
 $title = $DB->get_field('local_rayeshcore_artifacts', 'title', ['id' => $release['revision']->artifactid], MUST_EXIST);
 $sectionid = $groupid = 0;
 $error = null;
+$format = 'timestamped';
 if (data_submitted()) {
     require_sesskey();
     $title = required_param('title', PARAM_TEXT);
     $sectionid = required_param('section', PARAM_INT);
     $groupid = required_param('group', PARAM_INT);
+    $format = required_param('format', PARAM_ALPHA);
     try {
-        $receipt = transcript_publication::publish($courseid, $revisionid, $title, $sectionid, $groupid);
+        $receipt = transcript_publication::publish($courseid, $revisionid, $title, $sectionid, $groupid, format: $format);
         redirect(new moodle_url('/mod/resource/view.php', ['id' => $receipt->nativecmid]),
             get_string('transcriptpublished', 'local_rayeshcore'), null, \core\output\notification::NOTIFY_SUCCESS);
     } catch (moodle_exception $exception) {
-        if (!in_array($exception->errorcode, ['releasedestination', 'transcriptpublicationinvalid', 'artifactbusy'], true)) {
+        if (!in_array($exception->errorcode, ['releasedestination', 'transcriptpublicationinvalid', 'artifactbusy', 'transcriptalreadyreleased'], true)) {
             throw $exception;
         }
         $error = $exception->errorcode;
@@ -81,6 +83,11 @@ if ($sections) {
     echo html_writer::label(get_string('transcriptaudience', 'local_rayeshcore'), 'transcript-publish-group');
     echo html_writer::select($groups, 'group', $groupid, false,
         ['id' => 'transcript-publish-group', 'class' => 'form-select mb-3']);
+    echo html_writer::label(get_string('transcriptformat', 'local_rayeshcore'), 'transcript-format');
+    echo html_writer::select([
+        'plain' => get_string('transcriptformatplain', 'local_rayeshcore'),
+        'timestamped' => get_string('transcriptformattimestamped', 'local_rayeshcore'),
+    ], 'format', $format, false, ['id' => 'transcript-format', 'class' => 'form-select mb-3']);
     echo html_writer::tag('button', s($heading), ['type' => 'submit', 'class' => 'btn btn-primary']);
     echo html_writer::end_tag('form');
 } else {

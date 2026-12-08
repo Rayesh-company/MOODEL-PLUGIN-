@@ -12,6 +12,7 @@ use stdClass;
 final class conversation_history {
     public const TABLE = 'rayeshassistant_turn';
     private const PAGE_SIZE = 30;
+    private const SAVED_STATUSES = ['grounded', 'general', 'clarify', 'abstain'];
 
     /** Serialize history writes with changes to retention and native instance removal. */
     public static function with_retention_lock(int $assistantid, callable $action): mixed {
@@ -36,7 +37,7 @@ final class conversation_history {
     public static function remember(int $cmid, string $question, array $response): void {
         global $DB, $USER;
 
-        if (!in_array($response['status'], ['grounded', 'abstain'], true)) {
+        if (!in_array($response['status'], self::SAVED_STATUSES, true)) {
             return;
         }
         $access = activity::require_view($cmid);
@@ -46,15 +47,19 @@ final class conversation_history {
                 return;
             }
             $response = answer::release_buffered($cmid, $response);
-            if (!in_array($response['status'], ['grounded', 'abstain'], true)) {
+            if (!in_array($response['status'], self::SAVED_STATUSES, true)) {
                 return;
             }
-            $keys = array_flip(['publicationId', 'artifactRevisionId', 'sourceRevisionId', 'fingerprint', 'startMs', 'endMs', 'language']);
+            $keys = array_flip(['publicationId', 'artifactRevisionId', 'sourceRevisionId', 'fingerprint', 'startMs', 'endMs',
+                'page', 'paragraph', 'language']);
             $anchors = array_map(static fn(array $citation): array => array_intersect_key($citation, $keys), $response['citations']);
             $DB->insert_record(self::TABLE, (object) [
                 'assistantid' => $instance->id, 'userid' => $USER->id, 'question' => trim($question),
                 'status' => $response['status'], 'mode' => $response['mode'],
-                'citationsjson' => json_encode($anchors, JSON_THROW_ON_ERROR), 'timecreated' => time(),
+                'citationsjson' => json_encode($anchors, JSON_THROW_ON_ERROR),
+                'answerjson' => json_encode(array_intersect_key($response,
+                    array_flip(['answer', 'general', 'clarification'])), JSON_THROW_ON_ERROR),
+                'timecreated' => time(),
             ]);
         });
     }
@@ -74,7 +79,7 @@ final class conversation_history {
         $scope = activity::publication_ids((int) $instance->id);
         $anchors = [];
         foreach ($turns as $turn) {
-            if ($turn->status === 'grounded') {
+            if (in_array($turn->status, self::SAVED_STATUSES, true)) {
                 $anchors[$turn->id] = json_decode($turn->citationsjson, true, flags: JSON_THROW_ON_ERROR);
             }
         }
@@ -113,12 +118,18 @@ final class conversation_history {
 
     /** Materialize a safe current outcome from one owned turn. */
     private static function replay(stdClass $turn, array $citations, array $anchors): array {
-        if ($turn->status === 'grounded') {
-            $response = count($citations) === count($anchors) && $citations
-                ? ['status' => 'grounded', 'mode' => $turn->mode, 'citations' => $citations]
-                : answer::outcome('historyrestricted', $turn->mode);
+        $authorized = count($citations) === count($anchors)
+            && ($turn->status !== 'grounded' || $citations);
+        if (!$authorized || !in_array($turn->status, self::SAVED_STATUSES, true)) {
+            $response = answer::outcome('historyrestricted', $turn->mode);
         } else {
-            $response = answer::outcome('abstain', $turn->mode);
+            $response = ['status' => $turn->status, 'mode' => $turn->mode, 'citations' => $citations];
+            $saved = json_decode($turn->answerjson ?? '{}', true);
+            foreach (['answer', 'general', 'clarification'] as $field) {
+                if (is_string($saved[$field] ?? null) && trim($saved[$field]) !== '') {
+                    $response[$field] = $saved[$field];
+                }
+            }
         }
         return ['question' => $turn->question, 'timecreated' => $turn->timecreated, 'response' => $response];
     }

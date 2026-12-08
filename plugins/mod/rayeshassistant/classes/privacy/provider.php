@@ -27,7 +27,7 @@ final class provider implements
 
     #[\Override]
     public static function get_metadata(collection $collection): collection {
-        $fields = ['assistantid', 'userid', 'question', 'status', 'mode', 'citationsjson', 'timecreated'];
+        $fields = ['assistantid', 'userid', 'question', 'status', 'mode', 'citationsjson', 'answerjson', 'timecreated'];
         $collection->add_database_table(conversation_history::TABLE, array_combine($fields,
             array_map(static fn(string $field): string => 'privacy:metadata:turn:' . $field, $fields)),
             'privacy:metadata:turn');
@@ -65,7 +65,7 @@ final class provider implements
                 continue;
             }
             $table = conversation_history::TABLE;
-            $rows = $DB->get_recordset_sql("SELECT t.id, t.question, t.status, t.timecreated
+            $rows = $DB->get_recordset_sql("SELECT t.id, t.question, t.status, t.mode, t.citationsjson, t.answerjson, t.timecreated
                                              FROM {{$table}} t " . self::ACTIVITY_JOIN . "
                                             WHERE cm.id = :cmid AND m.name = :module AND t.userid = :userid
                                               AND a.retentiondays > 0 AND t.timecreated > :now - a.retentiondays * :daylength
@@ -79,6 +79,7 @@ final class provider implements
                     $data = (object) [
                         'question' => $turn->question,
                         'status' => $turn->status,
+                        'response' => self::authorized_response($context, $contextlist->get_user(), $turn),
                         'timecreated' => transform::datetime($turn->timecreated),
                     ];
                     writer::with_context($context)->export_data([...$path, (string) ++$index], $data);
@@ -123,6 +124,38 @@ final class provider implements
                 $DB->delete_records_select(conversation_history::TABLE, "assistantid = :assistantid AND userid $in",
                     $params + ['assistantid' => $assistantid]);
             }
+        }
+    }
+
+    /** Apply the owner's current activity and evidence authority to generated text in an export. */
+    private static function authorized_response(context_module $context, \stdClass $owner, \stdClass $turn): array {
+        global $USER;
+        if (empty($turn->answerjson)) {
+            return [];
+        }
+        $original = $USER;
+        try {
+            \core\session\manager::set_user($owner);
+            $access = \mod_rayeshassistant\activity::refresh_view((int) $context->instanceid);
+            if (!$access || \mod_rayeshassistant\assessment_policy::blocks((int) $access['course']->id)) {
+                return [];
+            }
+            $anchors = json_decode($turn->citationsjson, true, flags: JSON_THROW_ON_ERROR);
+            $scope = \mod_rayeshassistant\activity::publication_ids((int) $access['instance']->id);
+            $verified = \local_rayeshcore\course_knowledge::reauthorize_history(
+                (int) $access['course']->id, [$anchors], $scope,
+            )[0] ?? [];
+            if (count($anchors) !== count($verified) || ($turn->status === 'grounded' && !$verified)) {
+                return [];
+            }
+            $saved = json_decode($turn->answerjson, true, flags: JSON_THROW_ON_ERROR);
+            return is_array($saved) ? array_intersect_key($saved,
+                array_flip(['answer', 'general', 'clarification'])) : [];
+        } catch (\moodle_exception | \JsonException) {
+            return [];
+        } finally {
+            \core\session\manager::set_user($original);
+            reload_all_capabilities();
         }
     }
 

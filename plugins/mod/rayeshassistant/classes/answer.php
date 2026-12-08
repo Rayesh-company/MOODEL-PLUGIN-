@@ -34,15 +34,31 @@ final class answer {
         if (!$publicationids) {
             return self::outcome('unavailable', $instance->mode);
         }
-        $result = course_knowledge::search($courseid, $question, 3, $publicationids);
+        $result = course_knowledge::search($courseid, $question, 3, $publicationids, true);
         if ($result['status'] !== 'ready') {
             return self::outcome('unavailable', $instance->mode);
         }
-        return self::release_buffered($cmid, [
+        $response = self::release_buffered($cmid, [
             'status' => $result['hits'] ? 'grounded' : 'abstain',
             'mode' => $instance->mode,
             'citations' => $result['hits'],
         ]);
+        if (!in_array($response['status'], ['grounded', 'abstain'], true)) {
+            return $response;
+        }
+        try {
+            $text = \local_aiquizgen\ai_service::answer_chat($question, $response['mode'], $response['citations'], true);
+        } catch (moodle_exception) {
+            return self::outcome('unavailable', $response['mode']);
+        }
+        $response += $text;
+        $response['status'] = match (true) {
+            $text['answer'] !== '' => 'grounded',
+            $text['general'] !== '' => 'general',
+            $text['clarification'] !== '' => 'clarify',
+            default => 'abstain',
+        };
+        return self::release_buffered($cmid, $response);
     }
 
     /**
@@ -64,15 +80,19 @@ final class answer {
         if ($access['instance']->mode !== $response['mode']) {
             return self::outcome('unavailable', $access['instance']->mode);
         }
+        $scope = activity::publication_ids((int) $access['instance']->id);
+        if (!$scope) {
+            return self::outcome('unavailable', $response['mode']);
+        }
         if (!$response['citations']) {
             return $response;
         }
-        $scope = activity::publication_ids((int) $access['instance']->id);
         $citations = course_knowledge::reauthorize($courseid, $response['citations'], $scope);
         if (count($citations) !== count($response['citations'])) {
             return self::outcome('unavailable', $response['mode']);
         }
-        return ['status' => 'grounded', 'mode' => $response['mode'], 'citations' => $citations];
+        return ['status' => $response['status'], 'mode' => $response['mode'], 'citations' => $citations]
+            + array_intersect_key($response, array_flip(['answer', 'general', 'clarification']));
     }
 
     /** @return array Explicit response carrying no private source text. */

@@ -1,4 +1,9 @@
 <?php
+$string['preparevisuals'] = 'استخراج نوشته‌های اسلایدهای ویدیو';
+$string['videoslidetext'] = 'متن اسلایدهای نمونه‌برداری‌شده';
+$string['approvevisuals'] = 'تأیید متن اسلایدهای نمونه‌برداری‌شده برای دستیار';
+$string['visualcoverage'] = 'متن اسلایدها از فریم‌های نمونه‌برداری‌شده به دست آمده است. پیش از تأیید، زمان‌ها و متن را بررسی کنید. ممکن است اسلایدهای کوتاه یا نمودارها استخراج نشده باشند.';
+$string['preparationmissingpages'] = 'از این صفحه‌ها محتوای خوانا استخراج نشده است. پیش از تأیید منبع آن‌ها را بررسی کنید: {$a}';
 // This file is part of Moodle - http://moodle.org/
 // Licensed under the GNU General Public License, version 3 or later.
 
@@ -146,9 +151,9 @@ $string['transcriptapprove'] = 'تأیید این نسخهٔ ذخیره‌شده
 $string['transcriptapproved'] = 'این نسخهٔ رونوشت تأیید شده است.';
 $string['transcriptpublish'] = 'انتشار این رونوشت';
 $string['transcriptcaptions'] = 'دریافت زیرنویس WebVTT';
-$string['transcriptpublished'] = 'رونوشت و زیرنویس تأییدشده منتشر شدند.';
+$string['transcriptpublished'] = 'رونوشت منتشر شد.';
 $string['transcriptpublicationinvalid'] = 'مودل نتوانست رونوشت و زیرنویس را برای انتشار بررسی کند.';
-$string['transcriptpublishpolicy'] = 'انتشار، همین نسخهٔ رونوشت و زیرنویس آن را در دسترس مخاطبان انتخاب‌شده قرار می‌دهد.';
+$string['transcriptpublishpolicy'] = 'یک فایل رونوشت برای مخاطبان انتخاب‌شده منتشر کنید. می‌توانید رونوشت را در استودیو نگه دارید.';
 $string['transcriptsection'] = 'بخش مقصد درس';
 $string['transcriptaudience'] = 'مخاطبان رونوشت';
 $string['transcriptdestinationempty'] = 'پیش از انتشار رونوشت، یک بخش قابل مشاهده و بدون محدودیت در درس تعیین کنید.';
@@ -273,3 +278,63 @@ $string['operationsprocessing'] = 'وضعیت و مصرف پردازش';
 $string['operationspublications'] = 'انتشارها';
 $string['operationstotal'] = 'مجموع';
 $string['operationswindow'] = 'مصرف مربوط به ۲۴ ساعت گذشته است. رد درخواست‌ها بر اساس سهمیه به‌صورت ساعتی با زمان جهانی ثبت می‌شود. تعداد بایت حجم درخواست‌ها را نشان می‌دهد.';
+
+$string['studioaddassistant'] = 'افزودن دستیار رایش';
+$string['studioapprovedrecording'] = 'فایل صوتی تأییدشده';
+$string['studioassistantheading'] = 'راه‌اندازی دستیار';
+$string['studioassistanthelp'] = 'رونوشت را بازبینی و تأیید کنید، به دانش درس بیفزایید و سپس آن را در تنظیمات دستیار انتخاب کنید.';
+$string['studiochoosehelp'] = 'یکی از فایل‌های این درس را انتخاب کنید تا به‌عنوان منبع ذخیره شود و کارهای قابل انجام را ببینید.';
+$string['studiochooseplaceholder'] = 'انتخاب فایل درس';
+$string['studiochoosesource'] = '۱. انتخاب منبع درس';
+$string['studiocontinue'] = 'ادامه با این فایل';
+$string['studioknowledgeaction'] = 'آماده‌سازی دانش درس';
+$string['studionextaudio'] = 'بستهٔ آموزشی را انتخاب کنید و سپس زبان و بازهٔ زمانی پیاده‌سازی را تعیین کنید.';
+$string['studionextheading'] = '۲. گام بعدی';
+$string['studionextmediaoff'] = 'پیاده‌سازی فایل صوتی در این سایت غیرفعال است.';
+$string['studionextoffline'] = 'برای پردازش این فایل، ابتدا باید سرویس پردازش رایش پیکربندی شود.';
+$string['studionextpermission'] = 'مدرسی که به بسته‌های آموزشی دسترسی دارد می‌تواند این منبع را آماده کند.';
+$string['studionexttext'] = 'برای ساخت پیش‌نویس آزمون از این متن، یک بستهٔ آموزشی انتخاب کنید.';
+$string['studionextunapproved'] = 'این فایل در مجموعهٔ آزمایشی تأییدشده نیست. پیاده‌سازی فقط برای فایل‌های آزمایشی WAV تأییدشده در دسترس است.';
+$string['studionextunsupported'] = 'استودیو برای پیش‌نویس آزمون از فایل متنی ساده تا ۴۰ کیلوبایت و برای پیاده‌سازی از فایل آزمایشی WAV تأییدشده استفاده می‌کند.';
+$string['studionextvideo'] = 'می‌توانید ویدیو را در استودیو پخش کنید. پیاده‌سازی MP4 در دسترس نیست. دستیار از متن‌های منتشرشده‌ای استفاده می‌کند که به دانش درس افزوده شده‌اند.';
+$string['studioopenfile'] = 'باز کردن فایل درس';
+$string['studioopenvideo'] = 'باز کردن ویدیوی درس';
+$string['studiopickpackage'] = 'انتخاب بستهٔ آموزشی';
+$string['studiopurpose'] = 'با یک فایل از درس شروع کنید. استودیو نشان می‌دهد چه محتوای آموزشی می‌توانید از آن بسازید.';
+$string['studiosourcesaved'] = 'منبع ذخیره شد';
+$string['studiotools'] = 'ابزارهای استودیو';
+$string['localknowledge'] = 'استفاده از مودل برای دانش جدید دستیار';
+$string['localknowledgedesc'] = 'جست‌وجو در متن تأییدشدهٔ مودل با واژه‌های پرسش.';
+$string['studiochoosetranscription'] = 'گفتار فایل را به متن تبدیل کنید و سپس آن را برای آزمون یا دستیار بازبینی کنید.';
+$string['studiodocumenthelp'] = 'متن فایل را استخراج کنید تا منبع برای آموزش آماده شود.';
+$string['preparefile'] = 'استخراج و بررسی متن';
+$string['preparedtext'] = 'متن استخراج‌شده';
+$string['preparationfailed'] = 'متن یا گفتاری استخراج نشد. قالب فایل و صدای آن را بررسی و دوباره تلاش کنید.';
+$string['transcribefile'] = 'تبدیل گفتار به متن با AvalAI';
+$string['preparingpercent'] = 'در حال استخراج متن سند · {$a}٪';
+$string['preparationproviderfailed'] = 'سرویس تشخیص متن پس از چند تلاش نتوانست درخواست را کامل کند. صفحات پردازش‌شده ذخیره شده‌اند. برای ادامه دوباره تلاش کنید؛ پس از پایان استخراج، متن را بازبینی و تأیید کنید تا در دستیار قابل انتخاب شود.';
+$string['preparationprocessingfailed'] = 'آماده‌سازی فایل پیش از پایان متوقف شد و هنوز برای دستیار آماده نیست. دوباره تلاش کنید؛ اگر مشکل ادامه داشت، از مدیر بخواهید خطای پردازش را بررسی کند.';
+$string['preparationconfigfailed'] = 'پردازشگر نتوانست تنظیمات سرویس را از مودل بخواند. صفحات کامل‌شده ذخیره شده‌اند. دوباره تلاش کنید؛ اگر مشکل ادامه داشت، مدیر باید ارتباط پردازشگر با مودل را بررسی کند.';
+$string['quizfromfile'] = 'ساخت آزمون از این منبع';
+$string['reviewforassistant'] = 'بازبینی بخش {$a} برای دستیار';
+$string['quizgeneratorintegration'] = 'آزمون‌ساز با سرویس پیکربندی‌شده هم از استودیو و هم به‌طور مستقل در دسترس باشد.';
+$string['unreadableformat'] = 'این فایل در مودل باز می‌شود. برای استخراج محتوا، نسخهٔ سند، PDF، صوتی یا ویدیویی آن را به درس اضافه کنید.';
+$string['prepareworkeroffline'] = 'پردازشگر محلی آفلاین است. مدیر مودل می‌تواند آن را برای پردازش فایل‌های در صف راه‌اندازی کند.';
+$string['approvedocument'] = 'تأیید این متن برای دستیار درس';
+$string['documentready'] = 'سند تأیید شد. آن را در تنظیمات فعالیت دستیار انتخاب کنید.';
+$string['addcoursefile'] = 'افزودن فایل به این درس';
+$string['openprepared'] = 'مشاهدهٔ متن و انتخاب ابزار';
+$string['viewpreparation'] = 'مشاهدهٔ پیشرفت';
+$string['studiopreparedhelp'] = 'متن آماده است. آن را باز کنید تا آزمون بسازید یا متن را برای دستیار بازبینی کنید.';
+$string['studioprocessinghelp'] = 'فایل در حال پردازش است. برای پیگیری وضعیت می‌توانید دوباره به این منبع برگردید.';
+
+$string['avalaikeyneeded'] = 'برای آماده‌سازی این فایل، مدیر سایت باید یک کلید فعال AvalAI در تنظیمات آزمون‌ساز وارد کند. سپس این فایل را دوباره باز کنید.';
+$string['avalaiseconds'] = 'پیاده‌سازی با AvalAI در حال انجام است؛ {$a} ثانیه پردازش شده است.';
+$string['cachedef_avalaivectors'] = 'AvalAI';
+
+$string['reviewwholetranscript'] = 'بازبینی متن کامل';
+$string['transcriptformat'] = 'قالب متن پیاده‌شده';
+$string['transcriptformatplain'] = 'متن ساده';
+$string['transcriptformattimestamped'] = 'متن با زمان‌بندی';
+$string['transcriptalreadyreleased'] = 'برای این متن قبلاً یک فایل در درس منتشر شده است.';
+$string['transcriptindexonly'] = 'افزودن به دانش دستیار';

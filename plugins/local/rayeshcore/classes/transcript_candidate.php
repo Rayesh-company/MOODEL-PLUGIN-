@@ -8,6 +8,27 @@ use moodle_exception;
 
 /** Validates the exact Source Revision, timing and coverage of a transcript candidate. */
 final class transcript_candidate {
+    /** Partition a recording into reviewable revisions without discarding utterances or original time anchors. */
+    public static function review_parts(array $segments): array {
+        $parts = [];
+        $part = [];
+        $bytes = 0;
+        foreach ($segments as $segment) {
+            $size = strlen($segment['text'] ?? '');
+            if ($part && (count($part) >= 200 || $bytes + $size > 40000)) {
+                $parts[] = $part;
+                $part = [];
+                $bytes = 0;
+            }
+            $part[] = $segment;
+            $bytes += $size;
+        }
+        if ($part) {
+            $parts[] = $part;
+        }
+        return $parts;
+    }
+
     /**
      * Normalize allowed plain-text segments and verify the submitted coverage partition.
      *
@@ -58,7 +79,7 @@ final class transcript_candidate {
                 self::invalid();
             }
             $language = $segment['language'] ?? null;
-            if (!in_array($language, ['fa', 'en'], true)) {
+            if (!is_string($language) || !preg_match('/\A[a-z]{2,3}\z/', $language)) {
                 self::invalid();
             }
             $entry = ['startMs' => $start, 'endMs' => $end, 'text' => $text, 'language' => $language];
@@ -88,7 +109,8 @@ final class transcript_candidate {
         if ($cursor < $range['endMs']) {
             $missing[] = ['startMs' => $cursor, 'endMs' => $range['endMs']];
         }
-        return ['kind' => 'transcript_candidate', 'sourceRevisionId' => $draft['sourceRevisionId'],
+        return (!empty($draft['localmedia']) ? ['localmedia' => true] : []) +
+            ['kind' => 'transcript_candidate', 'sourceRevisionId' => $draft['sourceRevisionId'],
             'fingerprint' => $draft['fingerprint'], 'durationMs' => $draft['durationMs'], 'requestedRange' => $range,
             'coverage' => ['coveredRanges' => $covered, 'missingRanges' => $missing], 'segments' => $validated];
     }

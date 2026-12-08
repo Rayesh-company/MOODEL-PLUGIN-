@@ -358,7 +358,7 @@ final class restore_links {
     }
 
     /**
-     * Finds the primary destination resource File with the archived path and native content hash.
+     * Finds the destination resource file with the archived path and native content hash.
      *
      * @param stdClass $mapping course-scoped source descriptor
      * @return stored_file|null matching local Moodle File
@@ -373,9 +373,15 @@ final class restore_links {
             return null;
         }
         $files = get_file_storage()->get_area_files($context->id, 'mod_resource', 'content', 0, 'sortorder DESC, id ASC', false);
-        $file = reset($files);
-        return $file && !$file->is_external_file() && hash_equals($mapping->nativehash, $file->get_contenthash())
-            && hash_equals($mapping->pathhash, self::path_hash($file->get_filepath(), $file->get_filename())) ? $file : null;
+        $primary = reset($files);
+        foreach ($files as $file) {
+            if (!$file->is_external_file() && ($file === $primary || source_registry::is_pdf($file))
+                    && hash_equals($mapping->nativehash, $file->get_contenthash())
+                    && hash_equals($mapping->pathhash, self::path_hash($file->get_filepath(), $file->get_filename()))) {
+                return $file;
+            }
+        }
+        return null;
     }
 
     /**

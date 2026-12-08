@@ -33,7 +33,7 @@ $selection = [
     'count' => 1,
     'types' => array_slice($questiontypes, 0, 1),
 ];
-$selectedsource = 0;
+$selectedsource = optional_param('source', 0, PARAM_INT);
 $submission = bin2hex(random_bytes(24));
 $formerror = null;
 if (data_submitted()) {
@@ -79,6 +79,9 @@ foreach (source_registry::list_resources($courseid) as $resource) {
 $owned = course_jobs::list_owned($courseid, $package ? $packageid : null);
 echo $OUTPUT->header();
 echo $OUTPUT->heading(get_string('processingjobs', 'local_rayeshcore'));
+if (!data_submitted() && $selectedsource && !isset($sources[$selectedsource])) {
+    echo $OUTPUT->notification(get_string('sourceunavailable', 'local_rayeshcore'), \core\output\notification::NOTIFY_WARNING);
+}
 if ($package && get_config('local_rayeshcore', 'synthetic_media_enabled')) {
     echo html_writer::tag('p', html_writer::link(
         new moodle_url('/local/rayeshcore/transcribe.php', ['id' => $courseid, 'package' => $packageid]),
@@ -106,7 +109,9 @@ if ($sources && $package && $questiontypes) {
     echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'sesskey', 'value' => sesskey()]);
     echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'submission', 'value' => $submission]);
     echo html_writer::label(get_string('processingsource', 'local_rayeshcore'), 'menu-source');
-    echo html_writer::select($sources, 'source', $selectedsource, false, ['id' => 'menu-source', 'class' => 'form-select']);
+    echo html_writer::select($sources, 'source', $selectedsource,
+        $selectedsource && !isset($sources[$selectedsource]) ? get_string('choose') : false,
+        ['id' => 'menu-source', 'class' => 'form-select', 'required' => 'required']);
     echo html_writer::label(get_string('quizdrafttitle', 'local_rayeshcore'), 'quizdraft-title');
     echo html_writer::empty_tag('input', ['id' => 'quizdraft-title', 'name' => 'title', 'type' => 'text',
         'class' => 'form-control', 'required' => 'required', 'maxlength' => 255, 'value' => $selection['title']]);

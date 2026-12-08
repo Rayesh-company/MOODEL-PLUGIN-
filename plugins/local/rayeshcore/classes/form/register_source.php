@@ -18,10 +18,12 @@ final class register_source extends \moodleform {
      */
     public function definition(): void {
         $form = $this->_form;
-        $form->addElement('select', 'source', get_string('selectsource', 'local_rayeshcore'), $this->_customdata['options']);
+        $form->addElement('select', 'source', get_string('selectsource', 'local_rayeshcore'),
+            ['' => get_string('studiochooseplaceholder', 'local_rayeshcore')] + $this->_customdata['options']);
         $form->setType('source', PARAM_RAW);
+        $form->addRule('source', null, 'required', null, 'client');
         $form->addElement('hidden', 'id', $this->_customdata['courseid']);
         $form->setType('id', PARAM_INT);
-        $this->add_action_buttons(false, get_string('registersource', 'local_rayeshcore'));
+        $this->add_action_buttons(false, get_string('studiocontinue', 'local_rayeshcore'));
     }
 }

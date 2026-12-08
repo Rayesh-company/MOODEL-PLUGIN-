@@ -13,6 +13,7 @@ use stdClass;
 final class course_knowledge {
     public const TABLE = 'local_rayeshcore_knowledge';
     private const LIMIT = 32;
+    private const LOCAL_ORIGIN = 'moodle-local';
 
     /** List eligible native transcripts for an authorized course releaser. */
     public static function publications(int $courseid): array {
@@ -119,17 +120,49 @@ final class course_knowledge {
         return $validated;
     }
 
+    /** Authorize an approved Studio transcript for Assistant retrieval through its original course file. */
+    public static function index_transcript_source(int $courseid, int $revisionid): void {
+        global $DB;
+
+        $release = release_authorization::approved_transcript($courseid, $revisionid);
+        $draft = $release['draft'];
+        if (empty($draft['localmedia'])) {
+            throw new moodle_exception('processinginvalid', 'local_rayeshcore');
+        }
+        $sourceid = (int) $draft['sourceRevisionId'];
+        $publication = source_lifecycle::with_lock($sourceid, static function () use (
+            $DB, $courseid, $revisionid, $sourceid
+        ): int {
+            $release = release_authorization::approved_transcript($courseid, $revisionid);
+            $file = source_registry::resolve($courseid, $sourceid);
+            $cm = get_fast_modinfo($courseid)->get_cm(\context::instance_by_id($file->get_contextid())->instanceid);
+            $key = hash('sha256', "assistant-transcript:$courseid:$sourceid:$revisionid");
+            $existing = $DB->get_field('local_rayeshcore_publications', 'id', ['receiptkey' => $key]);
+            if ($existing) {
+                return (int) $existing;
+            }
+            return $DB->insert_record('local_rayeshcore_publications', (object) [
+                'revisionid' => $revisionid, 'approvalid' => $release['approval']->id, 'receiptkey' => $key,
+                'component' => 'local_rayeshcore_transcript', 'nativecmid' => $cm->id, 'nativeinstanceid' => $cm->instance,
+                'status' => 'published', 'nativehash' => $release['revision']->contenthash,
+                'timecreated' => time(), 'timemodified' => time(),
+            ]);
+        });
+        self::index($courseid, $publication);
+    }
+
     private static function eligible_publications(int $courseid): array {
         global $DB;
 
         $rows = $DB->get_records_sql(
-            "SELECT pub.id, res.name, k.state
+            "SELECT pub.id, CASE WHEN pub.component = 'local_rayeshcore_document' THEN a.title ELSE res.name END AS name, k.state
                FROM {local_rayeshcore_publications} pub
                JOIN {resource} res ON res.id = pub.nativeinstanceid AND res.course = :courseid
                JOIN {local_rayeshcore_artifact_revs} r ON r.id = pub.revisionid
                JOIN {local_rayeshcore_artifacts} a ON a.id = r.artifactid
           LEFT JOIN {local_rayeshcore_knowledge} k ON k.publicationid = pub.id
-              WHERE pub.component = 'mod_resource' AND pub.status = 'published' AND a.kind = 'transcript'
+              WHERE pub.status = 'published' AND ((pub.component IN ('mod_resource', 'local_rayeshcore_transcript') AND a.kind = 'transcript')
+                 OR (pub.component = 'local_rayeshcore_document' AND a.kind = 'document'))
            ORDER BY pub.id DESC",
             ['courseid' => $courseid],
             0,
@@ -160,8 +193,8 @@ final class course_knowledge {
             ): stdClass {
                 $snapshot = self::snapshot($courseid, $publicationid, true);
                 $identity = self::identity($snapshot);
-                $origin = processing_client::installation_id();
                 $row = $DB->get_record(self::TABLE, ['publicationid' => $publicationid, 'courseid' => $courseid]);
+                $origin = $row->processingorigin ?? 'avalai-embedding-001';
                 if ($row && ($row->processingorigin !== $origin || self::identity($row) !== $identity
                         || !in_array($row->state, ['pending', 'ready'], true))) {
                     throw new moodle_exception('processingconflict', 'local_rayeshcore');
@@ -195,7 +228,8 @@ final class course_knowledge {
      * @param int[]|null $publicationids optional configured Assistant release scope
      * @return array status and eligible exact anchors
      */
-    public static function search(int $courseid, string $query, int $limit = 6, ?array $publicationids = null): array {
+    public static function search(int $courseid, string $query, int $limit = 6, ?array $publicationids = null,
+            bool $expandcontext = false): array {
         global $DB;
 
         if (!self::actor_has_access($courseid)) {
@@ -207,7 +241,8 @@ final class course_knowledge {
             throw new moodle_exception('processinginvalid', 'local_rayeshcore');
         }
         $eligible = [];
-        $origin = null;
+        $documents = [];
+        $origins = [];
         $rows = $DB->get_recordset('local_rayeshcore_knowledge', ['courseid' => $courseid, 'state' => 'ready'], 'id DESC');
         try {
             foreach ($rows as $row) {
@@ -219,11 +254,9 @@ final class course_knowledge {
                 if (!$snapshot || self::identity($snapshot) !== self::identity($row)) {
                     continue;
                 }
-                if ($origin !== null && $row->processingorigin !== $origin) {
-                    return self::unavailable();
-                }
-                $origin = $row->processingorigin;
                 $eligible[$id] = self::identity($row);
+                $origins[$id] = $row->processingorigin;
+                $documents[$id] = $snapshot;
                 if (count($eligible) === self::LIMIT) {
                     break;
                 }
@@ -235,22 +268,22 @@ final class course_knowledge {
             return self::unavailable();
         }
         try {
-            $response = processing_client::knowledge('search', [
-                'courseId' => (string) $courseid, 'allowed' => array_values($eligible), 'query' => $query, 'limit' => $limit,
-            ], $origin);
-        } catch (moodle_exception) {
-            return self::unavailable();
-        }
-        if (self::matching_identity(['status' => 'index_unavailable', 'hits' => []], $response)) {
-            foreach (array_keys($eligible) as $id) {
-                $DB->set_field(self::TABLE, 'state', 'pending', [
-                    'courseid' => $courseid, 'publicationid' => $id, 'processingorigin' => $origin, 'state' => 'ready',
-                ]);
+            $queryvector = avalai_embeddings::vectors([$query], 'RETRIEVAL_QUERY')[0];
+            $ranked = [];
+            foreach ($documents as $id => $document) {
+                $vectors = avalai_embeddings::document($courseid, $document);
+                foreach ($document['segments'] as $i => $segment) {
+                    $score = array_sum(array_map(static fn($a, $b) => $a * $b, $vectors[$i], $queryvector));
+                    if ($score >= 0.45) {
+                        $ranked[] = ['score' => $score, 'publication' => $id, 'position' => $i,
+                            'hit' => $eligible[$id] + self::public_segment($segment)];
+                    }
+                }
             }
-            return self::unavailable();
-        }
-        if (($response['status'] ?? '') !== 'ready' || !is_array($hits = $response['hits'] ?? null)
-                || !array_is_list($hits) || count($hits) > $limit) {
+            usort($ranked, static fn($a, $b) => $b['score'] <=> $a['score']);
+            $hits = $expandcontext ? self::context_hits($ranked, $documents, $eligible, $limit)
+                : array_column(array_slice($ranked, 0, $limit), 'hit');
+        } catch (moodle_exception) {
             return self::unavailable();
         }
         $verified = [];
@@ -267,7 +300,7 @@ final class course_knowledge {
             }
             if (!array_key_exists($id, $snapshots)) {
                 $current = $DB->get_record(self::TABLE, ['courseid' => $courseid, 'publicationid' => $id,
-                    'processingorigin' => $origin, 'state' => 'ready']);
+                    'processingorigin' => $origins[$id], 'state' => 'ready']);
                 $snapshots[$id] = $current && self::identity($current) === $eligible[$id]
                     ? self::eligible_snapshot($courseid, $id) : null;
             }
@@ -285,6 +318,43 @@ final class course_knowledge {
             return self::unavailable();
         }
         return ['status' => 'ready', 'hits' => $verified];
+    }
+
+    /** Preserve original anchors while supplying neighboring explanation within a bounded evidence budget. */
+    private static function context_hits(array $ranked, array $documents, array $eligible, int $limit): array {
+        $hits = [];
+        $bytes = 0;
+        $windows = 0;
+        foreach ($ranked as $candidate) {
+            $id = $candidate['publication'];
+            $position = $candidate['position'];
+            if (isset($hits["$id:$position"])) {
+                continue;
+            }
+            $segments = $documents[$id]['segments'];
+            $center = $segments[$position];
+            $positions = range(max(0, $position - 1), min(count($segments) - 1, $position + 2));
+            foreach ($positions as $index) {
+                $segment = $segments[$index];
+                $key = "$id:$index";
+                $near = isset($center['page'])
+                    ? abs($segment['page'] - $center['page']) <= 1
+                    : $segment['startMs'] <= $center['endMs'] + 45000
+                        && $segment['endMs'] >= $center['startMs'] - 45000;
+                if (!$near || isset($hits[$key]) || $bytes + strlen($segment['text']) > 24000) {
+                    continue;
+                }
+                $hits[$key] = $eligible[$id] + self::public_segment($segment);
+                $bytes += strlen($segment['text']);
+                if (count($hits) === 12) {
+                    return array_values($hits);
+                }
+            }
+            if (++$windows >= $limit) {
+                break;
+            }
+        }
+        return array_values($hits);
     }
 
     /** Look at current neutral provenance for an index maintenance task. */
@@ -305,16 +375,15 @@ final class course_knowledge {
         if ($identity !== self::identity($snapshot)) {
             throw new moodle_exception('sourcechanged', 'local_rayeshcore');
         }
-        $payload = ['courseId' => (string) $row->courseid] + $identity;
-        $response = processing_client::knowledge('index',
-            $payload + ['segments' => array_map(self::public_segment(...), $snapshot['segments'])], $row->processingorigin);
-        if (!self::matching_identity(['status' => 'ready'] + $payload, $response)) {
-            throw new moodle_exception('processingunavailable', 'local_rayeshcore');
-        }
+        avalai_embeddings::document((int) $row->courseid, $snapshot);
     }
 
     /** @internal Retire an exact knowledge copy without sending any source content. */
     public static function revoke_snapshot(stdClass $row): void {
+        avalai_embeddings::forget((int) $row->courseid, self::identity($row));
+        if (in_array($row->processingorigin, [self::LOCAL_ORIGIN, 'avalai-embedding-001'], true)) {
+            return;
+        }
         $payload = ['courseId' => (string) $row->courseid] + self::identity($row);
         $response = processing_client::knowledge('revoke', $payload, $row->processingorigin);
         if (!self::matching_identity(['status' => 'revoked'] + $payload, $response)) {
@@ -339,16 +408,18 @@ final class course_knowledge {
         global $DB;
 
         $row = $DB->get_record_sql(
-            "SELECT pub.id, pub.nativecmid, pub.nativeinstanceid, pub.receiptkey, pub.approvalid, pub.nativehash,
-                    r.id AS revisionid, r.payloadjson, r.sourcejson, r.contenthash,
+            "SELECT pub.id, pub.nativecmid, pub.nativeinstanceid, pub.receiptkey, pub.approvalid, pub.nativehash, pub.component,
+                    r.id AS revisionid, r.payloadjson, r.sourcejson, r.contenthash, a.kind,
                     approval.contenthash AS approvalhash, approval.approvedby
                FROM {local_rayeshcore_publications} pub
                JOIN {local_rayeshcore_artifact_revs} r ON r.id = pub.revisionid
                JOIN {local_rayeshcore_artifacts} a ON a.id = r.artifactid
                JOIN {local_rayeshcore_packages} p ON p.id = a.packageid
                JOIN {local_rayeshcore_approvals} approval ON approval.id = pub.approvalid AND approval.revisionid = r.id
-              WHERE p.courseid = :courseid AND pub.id = :publicationid AND pub.component = 'mod_resource'
-                AND pub.status = 'published' AND r.provenance = 'source_linked' AND a.kind = 'transcript'",
+              WHERE p.courseid = :courseid AND pub.id = :publicationid
+                AND pub.status = 'published' AND r.provenance = 'source_linked'
+                AND ((pub.component IN ('mod_resource', 'local_rayeshcore_transcript') AND a.kind = 'transcript')
+                 OR (pub.component = 'local_rayeshcore_document' AND a.kind = 'document'))",
             ['courseid' => $courseid, 'publicationid' => $publicationid],
         );
         if (!$row || !$row->approvedby || !hash_equals($row->approvalhash, $row->contenthash)
@@ -363,19 +434,46 @@ final class course_knowledge {
         if (!$cm || (int) $cm->instance !== (int) $row->nativeinstanceid
                 || $cm->modname !== 'resource' || !$cm->visible || !$cm->visibleoncoursepage || $cm->deletioninprogress
                 || !course_visibility::section_is_open($cm->get_section_info())
-                || !self::matches_release_scope($row, $cm, $actor)
+                || ($row->kind === 'transcript' && $row->component === 'mod_resource' && !self::matches_release_scope($row, $cm, $actor))
                 || ($actor && (!$cm->uservisible || !has_capability('mod/resource:view', $cm->context)))) {
             throw new moodle_exception('sourceunavailable', 'local_rayeshcore');
         }
         $draft = json_decode($row->payloadjson, true, flags: JSON_THROW_ON_ERROR);
         $sources = json_decode($row->sourcejson, true, flags: JSON_THROW_ON_ERROR);
+        if ($row->kind === 'document') {
+            $sourceid = $draft['sourceRevisionId'] ?? null;
+            $hash = hash('sha256', json_encode($draft['segments'], JSON_THROW_ON_ERROR));
+            if (($draft['kind'] ?? '') !== 'document' || !is_int($sourceid) || $sources !== [$sourceid]
+                    || !hash_equals($row->nativehash, $hash)
+                    || !hash_equals($row->receiptkey, hash('sha256', "document:$courseid:$sourceid:$hash"))
+                    || !$DB->record_exists('local_rayeshcore_source_revs', ['id' => $sourceid, 'courseid' => $courseid, 'cmid' => $cm->id])
+                    || source_lifecycle::withdrawal_reason($courseid, $sourceid) !== null) {
+                throw new moodle_exception('sourcechanged', 'local_rayeshcore');
+            }
+            return ['publicationId' => (int) $row->id, 'artifactRevisionId' => (int) $row->revisionid,
+                'sourceRevisionId' => $sourceid, 'fingerprint' => $hash, 'cmid' => (int) $cm->id, 'segments' => $draft['segments']];
+        }
         if (($draft['kind'] ?? '') !== 'transcript_candidate' || !is_int($sourceid = $draft['sourceRevisionId'] ?? null)
                 || $sources !== [$sourceid] || source_lifecycle::withdrawal_reason($courseid, $sourceid) !== null) {
             throw new moodle_exception('sourceunavailable', 'local_rayeshcore');
         }
+        if ($row->component === 'local_rayeshcore_transcript') {
+            $source = $DB->get_record('local_rayeshcore_source_revs',
+                ['id' => $sourceid, 'courseid' => $courseid, 'cmid' => $cm->id]);
+            if (!$source || empty($draft['localmedia']) || !hash_equals($source->fingerprint, $draft['fingerprint'])
+                    || !hash_equals($row->contenthash, $row->nativehash)
+                    || !hash_equals($row->receiptkey, hash('sha256', "assistant-transcript:$courseid:$sourceid:$row->revisionid"))
+                    || !source_registry::inspect_revision($source, $cm)[0]) {
+                throw new moodle_exception('sourcechanged', 'local_rayeshcore');
+            }
+            return ['publicationId' => (int) $row->id, 'artifactRevisionId' => (int) $row->revisionid,
+                'sourceRevisionId' => $sourceid, 'fingerprint' => $row->contenthash, 'cmid' => (int) $cm->id,
+                'segments' => $draft['segments']];
+        }
         $expected = transcript_files::render($draft)[transcript_files::TEXT];
         $fingerprint = hash('sha256', $expected);
-        if (!$row->nativehash || !transcript_publication::matches_published_files($cm, $row->nativehash, $expected)) {
+        if (!$row->nativehash || !transcript_publication::matches_published_files($cm, $row->nativehash,
+                [$expected, transcript_files::render($draft, 'plain')[transcript_files::TEXT]])) {
             throw new moodle_exception('sourcechanged', 'local_rayeshcore');
         }
         return ['publicationId' => (int) $row->id, 'artifactRevisionId' => (int) $row->revisionid, 'sourceRevisionId' => $sourceid,
@@ -436,7 +534,7 @@ final class course_knowledge {
 
     /** Project only the exact anchor and its authorized displayed text. */
     private static function public_segment(array $segment): array {
-        return array_intersect_key($segment, array_flip(['startMs', 'endMs', 'text', 'language']));
+        return array_intersect_key($segment, array_flip(['startMs', 'endMs', 'page', 'paragraph', 'text', 'language']));
     }
 
     /** Project an immutable backend identity from a snapshot or local index receipt. */

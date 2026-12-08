@@ -15,6 +15,13 @@ $context = studio_access::require_course($courseid);
 require_capability('local/rayeshcore:manageartifacts', $context);
 
 $url = new moodle_url('/local/rayeshcore/packages.php', ['id' => $courseid]);
+$sourceid = optional_param('source', 0, PARAM_INT);
+$task = optional_param('task', '', PARAM_ALPHA);
+$nextparams = $sourceid > 0 && in_array($task, ['quiz', 'transcribe'], true) ? ['source' => $sourceid] : [];
+if ($nextparams) {
+    $url->params($nextparams + ['task' => $task]);
+}
+$nextpath = $nextparams && $task === 'transcribe' ? 'transcribe' : 'jobs';
 $PAGE->set_url($url);
 $PAGE->set_context($context);
 $PAGE->set_pagelayout('incourse');
@@ -25,7 +32,11 @@ $form = new create_package($url, ['courseid' => $courseid]);
 if (data_submitted()) {
     require_sesskey();
     if ($data = $form->get_data()) {
-        artifact_registry::create_package($courseid, $data->name, $data->objective ?? '');
+        $created = artifact_registry::create_package($courseid, $data->name, $data->objective ?? '');
+        if ($nextparams) {
+            redirect(new moodle_url('/local/rayeshcore/' . $nextpath . '.php',
+                ['id' => $courseid, 'package' => $created->id] + $nextparams));
+        }
         redirect($url, get_string('packageworkspace_created', 'local_rayeshcore'), null, \core\output\notification::NOTIFY_SUCCESS);
     }
 }
@@ -53,7 +64,8 @@ echo $OUTPUT->heading(get_string('packageworkspace_title', 'local_rayeshcore'));
 if ($packages) {
     $items = [];
     foreach ($packages as $package) {
-        $jobsurl = new moodle_url('/local/rayeshcore/jobs.php', ['id' => $courseid, 'package' => $package->id]);
+        $jobsurl = new moodle_url('/local/rayeshcore/' . $nextpath . '.php',
+            ['id' => $courseid, 'package' => $package->id] + $nextparams);
         $item = html_writer::link($jobsurl, s($package->name));
         if ($package->objective !== null && $package->objective !== '') {
             $item .= html_writer::div(nl2br(s($package->objective)), 'text-muted small');

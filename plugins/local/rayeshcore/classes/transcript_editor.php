@@ -18,7 +18,14 @@ final class transcript_editor {
                 || $sourceids !== [$sourceid] || !is_array($range = $draft['requestedRange'] ?? null)) {
             throw new moodle_exception('artifactunavailable', 'local_rayeshcore');
         }
-        $recording = media_source::resolve_for_review($courseid, $sourceid);
+        if (!empty($draft['localmedia'])) {
+            global $DB;
+            $file = source_registry::resolve($courseid, $sourceid);
+            $recording = ['file' => $file, 'durationms' => $draft['durationMs'], 'fingerprint' =>
+                $DB->get_field('local_rayeshcore_source_revs', 'fingerprint', ['id' => $sourceid, 'courseid' => $courseid], MUST_EXIST)];
+        } else {
+            $recording = media_source::resolve_for_review($courseid, $sourceid);
+        }
         $draft = transcript_candidate::validate($draft, $sourceid, $recording['fingerprint'], $recording['durationms'], $range);
         return ['revision' => $revision, 'draft' => $draft, 'recording' => $recording];
     }

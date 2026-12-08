@@ -73,12 +73,16 @@ final class transcript_publication {
         int $sectionid,
         int $groupid,
         bool $activate = true,
+        string $format = 'timestamped',
     ): stdClass {
         global $CFG, $DB;
 
         require_once($CFG->dirroot . '/course/modlib.php');
         require_once($CFG->libdir . '/resourcelib.php');
         self::require_release($courseid);
+        if (!in_array($format, ['plain', 'timestamped'], true)) {
+            throw new moodle_exception('releasedestination', 'local_rayeshcore');
+        }
         $revision = artifact_registry::get_revision($courseid, $revisionid);
         $lock = lock_config::get_lock_factory('local_rayeshcore_artifacts')->get_lock((string) $revision->artifactid, 10);
         if (!$lock) {
@@ -87,14 +91,26 @@ final class transcript_publication {
         try {
             $release = release_authorization::approved_transcript($courseid, $revisionid);
             return source_lifecycle::with_lock($release['draft']['sourceRevisionId'], static function () use (
-                $DB, $courseid, $revisionid, $title, $sectionid, $groupid, $activate
+                $DB, $courseid, $revisionid, $title, $sectionid, $groupid, $activate, $format
             ): stdClass {
                 self::require_release($courseid);
                 $release = release_authorization::approved_transcript($courseid, $revisionid);
                 $destination = self::destination($courseid, $title, $sectionid, $groupid);
+                if ($format === 'plain') {
+                    $destination['format'] = $format;
+                }
                 $key = self::authorization_key($release, $destination);
                 $receipt = $DB->get_record('local_rayeshcore_publications', ['receiptkey' => $key]);
-                $files = transcript_files::render($release['draft']);
+                $files = transcript_files::render($release['draft'], $format);
+                if (!$receipt && !empty($release['draft']['localmedia']) && $DB->record_exists_sql(
+                    "SELECT 1 FROM {local_rayeshcore_publications} p
+                       JOIN {local_rayeshcore_artifact_revs} r ON r.id = p.revisionid
+                      WHERE r.artifactid = ? AND p.component = 'mod_resource'
+                        AND p.status IN ('published', 'publishing_hidden')",
+                    [$release['revision']->artifactid]
+                )) {
+                    throw new moodle_exception('transcriptalreadyreleased', 'local_rayeshcore');
+                }
                 if (!$receipt) {
                     $receipt = self::stage($courseid, $release, $destination, $files, $key);
                 }
@@ -147,7 +163,7 @@ final class transcript_publication {
     private static function authorization_key(array $release, array $destination): string {
         global $DB, $USER;
 
-        $settings = ['type' => 'transcript'] + array_intersect_key($destination, array_flip(['title', 'sectionid', 'groupid']));
+        $settings = ['type' => 'transcript'] + array_intersect_key($destination, array_flip(['title', 'sectionid', 'groupid', 'format']));
         $encoded = json_encode($settings, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         $hash = hash('sha256', $encoded);
         $approval = (int) $release['approval']->id;
@@ -181,8 +197,6 @@ final class transcript_publication {
                 'introeditor' => ['text' => '', 'format' => FORMAT_HTML, 'itemid' => 0],
             ], $course);
             $context = \context_module::instance($module->coursemodule);
-            $intro = self::caption_intro($context->id, 1);
-            $DB->set_field('resource', 'intro', $intro, ['id' => $module->instance]);
             $storage = get_file_storage();
             foreach ($files as $filename => $content) {
                 $storage->create_file_from_string([
@@ -192,6 +206,8 @@ final class transcript_publication {
                     'sortorder' => $filename === transcript_files::TEXT ? 1 : 0,
                 ], $content);
             }
+            $intro = isset($files[transcript_files::CAPTIONS]) ? self::caption_intro($context->id, 1) : '';
+            $DB->set_field('resource', 'intro', $intro, ['id' => $module->instance]);
             $receipt = (object) [
                 'revisionid' => $release['revision']->id, 'approvalid' => $release['approval']->id, 'receiptkey' => $key,
                 'component' => 'mod_resource', 'nativecmid' => $module->coursemodule, 'nativeinstanceid' => $module->instance,
@@ -254,6 +270,9 @@ final class transcript_publication {
 
     /** Render a caption link scoped to the exact native File and cache revision. */
     public static function caption_intro(int $contextid, int $revision): string {
+        if (!get_file_storage()->file_exists($contextid, 'mod_resource', 'content', 0, '/', transcript_files::CAPTIONS)) {
+            return '';
+        }
         $captionurl = moodle_url::make_pluginfile_url($contextid, 'mod_resource', 'content', $revision, '/',
             transcript_files::CAPTIONS, true);
         return \html_writer::tag('p', \html_writer::link($captionurl, get_string('transcriptcaptions', 'local_rayeshcore')));
@@ -263,7 +282,7 @@ final class transcript_publication {
      * Verify the published native presentation and both files before serving dependent evidence.
      * Callers separately authorize their course, actor and publication audience.
      */
-    public static function matches_published_files(\cm_info $cm, string $nativehash, string $expectedtext): bool {
+    public static function matches_published_files(\cm_info $cm, string $nativehash, string|array $expectedtext): bool {
         global $CFG, $DB;
 
         require_once($CFG->libdir . '/resourcelib.php');
@@ -272,7 +291,7 @@ final class transcript_publication {
             return false;
         }
         $files = self::read_portable_files($cm->context->id);
-        return $files !== null && $files[transcript_files::TEXT] === $expectedtext
+        return $files !== null && in_array($files[transcript_files::TEXT], (array) $expectedtext, true)
             && hash_equals($nativehash, self::snapshot($resource->intro, $files));
     }
 
@@ -282,7 +301,7 @@ final class transcript_publication {
         if ($bytes === null || ($nativehash !== null && !hash_equals($nativehash, self::snapshot($intro, $bytes)))) {
             return null;
         }
-        return hash('sha256', hash('sha256', $bytes[transcript_files::TEXT]) . hash('sha256', $bytes[transcript_files::CAPTIONS]));
+        return hash('sha256', hash('sha256', $bytes[transcript_files::TEXT]) . hash('sha256', $bytes[transcript_files::CAPTIONS] ?? ''));
     }
 
     /** Read one immutable transcript and caption pair from the native Moodle File area. */
@@ -295,7 +314,7 @@ final class transcript_publication {
             }
             $bytes[$file->get_filename()] = $file->get_content();
         }
-        return count($bytes) === 2 ? $bytes : null;
+        return isset($bytes[transcript_files::TEXT]) ? $bytes : null;
     }
 
     /** @return string Stable fingerprint of the two approved files and their native caption link. */

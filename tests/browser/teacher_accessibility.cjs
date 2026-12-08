@@ -113,16 +113,27 @@ async function journey(browser, language, viewport) {
         await observe(page, language, 'source registration', sourceSubmit);
         await keyboardFocus(page, source);
         await source.press('Home');
+        await source.press('ArrowDown');
         assert.match(await source.evaluate((element) => element.selectedOptions[0].textContent), /geometry\.txt/u);
         await keyboardFocus(page, sourceSubmit);
         await page.keyboard.press('Enter');
-        await main.locator('a[href*="/packages.php"]').click();
+        const selectedSource = main.locator('#rayesh-selected-source');
+        await selectedSource.waitFor();
+        const nextPackage = selectedSource.locator('a[href*="/packages.php"]');
+        if (await nextPackage.count()) {
+            await nextPackage.click();
+        } else {
+            await main.locator('.rayesh-studio details summary').click();
+            await main.locator('.rayesh-studio details a[href*="/packages.php"]').click();
+        }
 
         const packageName = language === 'fa' ? 'هندسه Geometry' : 'Geometry هندسه';
         await (await field(page, 'input[name=name]')).fill(packageName);
         await (await field(page, 'textarea[name=objective]')).fill('مساحت دایره A = πr²');
         await page.locator('form:has(input[name=name]) input[type=submit]').press('Enter');
-        await page.getByRole('link', { name: packageName, exact: true }).click();
+        if (page.url().includes('/packages.php')) {
+            await page.getByRole('link', { name: packageName, exact: true }).click();
+        }
 
         const title = `${packageName} · ${run}`;
         const jobTitle = await field(page, '#quizdraft-title');

@@ -14,7 +14,7 @@ final class legacy_workflow {
      * @return bool
      */
     public static function available(): bool {
-        return !get_config('local_rayeshcore', 'version');
+        return !get_config('local_rayeshcore', 'version') || (bool) get_config('local_rayeshcore', 'enablequizgenerator');
     }
 
     /** Require the standalone workflow after checking the actor's Moodle rights. */

@@ -43,27 +43,27 @@ final class source_registry {
             if (!self::actor_can_ingest($cm)) {
                 continue;
             }
-            [$file] = self::inspect_module($cm);
-            if (!$file) {
-                continue;
+            [$files] = self::inspect_module($cm);
+            foreach ($files as $file) {
+                $revisions = $registered[$cm->id][$file->get_filepath()][$file->get_filename()] ?? [];
+                $revision = $revisions[$file->get_contenthash()] ?? null;
+                if (!empty($revision->timewithdrawn)) {
+                    continue;
+                }
+                $revisionid = $revision ? (int) $revision->id : null;
+                $state = $revisionid !== null ? 'registered' : ($revisions ? 'changed' : 'available');
+                $resources[] = [
+                    'cmid' => (int) $cm->id,
+                    'name' => $cm->name,
+                    'fileid' => (int) $file->get_id(),
+                    'filename' => $file->get_filename(),
+                    'mimetype' => $file->get_mimetype(),
+                    'filesize' => (int) $file->get_filesize(),
+                    'fingerprint' => $revision->fingerprint ?? null,
+                    'revisionid' => $revisionid,
+                    'state' => $state,
+                ];
             }
-            $revision = $registered[$cm->id][$file->get_filepath()][$file->get_filename()][$file->get_contenthash()] ?? null;
-            if (!empty($revision->timewithdrawn)) {
-                continue;
-            }
-            $revisionid = $revision ? (int) $revision->id : null;
-            $state = $revisionid !== null ? 'registered' : (isset($registered[$cm->id]) ? 'changed' : 'available');
-            $resources[] = [
-                'cmid' => (int) $cm->id,
-                'name' => $cm->name,
-                'fileid' => (int) $file->get_id(),
-                'filename' => $file->get_filename(),
-                'mimetype' => $file->get_mimetype(),
-                'filesize' => (int) $file->get_filesize(),
-                'fingerprint' => $revision->fingerprint ?? null,
-                'revisionid' => $revisionid,
-                'state' => $state,
-            ];
         }
         return $resources;
     }
@@ -81,10 +81,7 @@ final class source_registry {
         global $DB, $USER;
 
         studio_access::require_course($courseid);
-        $file = self::file_for_module($courseid, $cmid);
-        if ((int) $file->get_id() !== $fileid) {
-            throw new moodle_exception('sourceunavailable', 'local_rayeshcore');
-        }
+        $file = self::file_for_module($courseid, $cmid, $fileid);
         $fingerprint = self::fingerprint($file);
         if ($expectedfingerprint !== null && !hash_equals($expectedfingerprint, $fingerprint)) {
             throw new moodle_exception('sourcechanged', 'local_rayeshcore');
@@ -97,7 +94,7 @@ final class source_registry {
         }
 
         try {
-            $current = self::file_for_module($courseid, $cmid);
+            $current = self::file_for_module($courseid, $cmid, $fileid);
             if ((int) $current->get_id() !== $fileid || $current->get_contenthash() !== $file->get_contenthash()) {
                 throw new moodle_exception('sourcechanged', 'local_rayeshcore');
             }
@@ -197,17 +194,16 @@ final class source_registry {
             }
             $cm = get_fast_modinfo((int) $revision->courseid, -1)->get_cms()[$revision->cmid] ?? null;
         }
-        [$file, $reason] = self::inspect_module($cm);
-        if (!$file) {
-            return [null, $reason];
+        [$files, $reason] = self::inspect_module($cm);
+        foreach ($files as $file) {
+            if ((int) $file->get_contextid() === (int) $revision->contextid
+                    && $file->get_component() === $revision->component && $file->get_filearea() === $revision->filearea
+                    && (int) $file->get_itemid() === (int) $revision->itemid && $file->get_filepath() === $revision->filepath
+                    && $file->get_filename() === $revision->filename && hash_equals($revision->nativehash, $file->get_contenthash())) {
+                return [$file, null];
+            }
         }
-        if ((int) $file->get_contextid() !== (int) $revision->contextid
-                || $file->get_component() !== $revision->component || $file->get_filearea() !== $revision->filearea
-                || (int) $file->get_itemid() !== (int) $revision->itemid || $file->get_filepath() !== $revision->filepath
-                || $file->get_filename() !== $revision->filename || !hash_equals($revision->nativehash, $file->get_contenthash())) {
-            return [null, source_lifecycle::REPLACED];
-        }
-        return [$file, null];
+        return [null, $reason ?? source_lifecycle::REPLACED];
     }
 
     /**
@@ -215,11 +211,13 @@ final class source_registry {
      *
      * @param int $courseid Moodle course ID.
      * @param int $cmid Moodle course module ID.
+     * @param int $fileid Selected Moodle stored file ID.
      * @return stored_file
      */
-    private static function file_for_module(int $courseid, int $cmid): stored_file {
+    private static function file_for_module(int $courseid, int $cmid, int $fileid): stored_file {
         $cm = get_fast_modinfo($courseid)->get_cms()[$cmid] ?? null;
-        [$file] = self::inspect_module($cm);
+        [$files] = self::inspect_module($cm);
+        $file = $files[$fileid] ?? null;
         if (!$file || !self::actor_can_ingest($cm)) {
             throw new moodle_exception('sourceunavailable', 'local_rayeshcore');
         }
@@ -227,29 +225,39 @@ final class source_registry {
     }
 
     /**
-     * Resolve the primary local File only when the native activity and all ancestors are open.
+     * Resolve the primary local file and attached PDFs only when all native ancestors are open.
      *
      * @param cm_info|null $cm Moodle File course module.
-     * @return array{0: ?stored_file, 1: ?string}
+     * @return array{0: array<int, stored_file>, 1: ?string}
      */
     private static function inspect_module(?cm_info $cm): array {
         global $DB;
 
         if (!$cm || $cm->modname !== 'resource' || $cm->deletioninprogress) {
-            return [null, source_lifecycle::DELETED];
+            return [[], source_lifecycle::DELETED];
         }
         if (!$cm->visible || !$cm->visibleoncoursepage || !$DB->get_field('course', 'visible', ['id' => $cm->course])
                 || !course_visibility::unrestricted($cm->availability)
                 || !course_visibility::section_is_open($cm->get_section_info())) {
-            return [null, source_lifecycle::RESTRICTED];
+            return [[], source_lifecycle::RESTRICTED];
         }
         $files = get_file_storage()->get_area_files($cm->context->id, 'mod_resource', 'content', 0, 'sortorder DESC, id ASC', false);
-        $file = reset($files);
-        return match (true) {
-            !$file => [null, source_lifecycle::DELETED],
-            $file->is_external_file() => [null, source_lifecycle::REPLACED],
-            default => [$file, null],
-        };
+        $primary = reset($files);
+        if (!$primary) {
+            return [[], source_lifecycle::DELETED];
+        }
+        $eligible = [];
+        foreach ($files as $file) {
+            if (!$file->is_external_file() && ($file === $primary || self::is_pdf($file))) {
+                $eligible[$file->get_id()] = $file;
+            }
+        }
+        return [$eligible, $eligible ? null : source_lifecycle::REPLACED];
+    }
+
+    /** Identify PDF attachments eligible for preparation. */
+    public static function is_pdf(stored_file $file): bool {
+        return strtolower(pathinfo($file->get_filename(), PATHINFO_EXTENSION)) === 'pdf';
     }
 
     /**

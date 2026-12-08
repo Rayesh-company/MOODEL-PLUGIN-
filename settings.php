@@ -38,18 +38,6 @@ if ($hassiteconfig) {
         get_string('settings_avalai_desc', 'local_aiquizgen')
     ));
 
-    $settings->add(new admin_setting_configselect(
-        'local_aiquizgen/ai_engine',
-        get_string('ai_engine', 'local_aiquizgen'),
-        get_string('ai_engine_desc', 'local_aiquizgen'),
-        'disabled',
-        [
-            'disabled' => get_string('engine_disabled', 'local_aiquizgen'),
-            'avalai' => get_string('engine_avalai', 'local_aiquizgen'),
-            'mastra_hybrid' => get_string('engine_mastra_hybrid', 'local_aiquizgen'),
-        ]
-    ));
-
     $settings->add(new admin_setting_configpasswordunmask(
         'local_aiquizgen/avalai_api_key',
         get_string('avalai_api_key', 'local_aiquizgen'),
@@ -61,37 +49,8 @@ if ($hassiteconfig) {
         'local_aiquizgen/avalai_model',
         get_string('avalai_model', 'local_aiquizgen'),
         get_string('avalai_model_desc', 'local_aiquizgen'),
-        'deepseek-v4.1-flash',
+        'gemini-3.8-flash',
         PARAM_TEXT
-    ));
-
-    $settings->add(new admin_setting_configtext(
-        'local_aiquizgen/avalai_endpoint',
-        get_string('avalai_endpoint', 'local_aiquizgen'),
-        get_string('avalai_endpoint_desc', 'local_aiquizgen'),
-        'https://api.avalai.org/v1',
-        PARAM_URL
-    ));
-
-    $settings->add(new admin_setting_heading(
-        'local_aiquizgen/mastra_heading',
-        get_string('settings_mastra', 'local_aiquizgen'),
-        get_string('settings_mastra_desc', 'local_aiquizgen')
-    ));
-
-    $settings->add(new admin_setting_configtext(
-        'local_aiquizgen/mastra_endpoint',
-        get_string('mastra_endpoint', 'local_aiquizgen'),
-        get_string('mastra_endpoint_desc', 'local_aiquizgen'),
-        '',
-        PARAM_URL
-    ));
-
-    $settings->add(new admin_setting_configpasswordunmask(
-        'local_aiquizgen/mastra_api_key',
-        get_string('mastra_api_key', 'local_aiquizgen'),
-        get_string('mastra_api_key_desc', 'local_aiquizgen'),
-        ''
     ));
 
     $ADMIN->add('localplugins', $settings);

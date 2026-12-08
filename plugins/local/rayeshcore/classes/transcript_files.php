@@ -15,7 +15,7 @@ final class transcript_files {
      * @param array $draft validated and reviewed transcript
      * @return array file name to complete UTF-8 bytes
      */
-    public static function render(array $draft): array {
+    public static function render(array $draft, string $format = 'timestamped'): array {
         $entries = [];
         $cues = ['WEBVTT'];
         foreach ($draft['segments'] as $segment) {
@@ -32,6 +32,9 @@ final class transcript_files {
             $start = self::time($range['startMs']);
             $end = self::time($range['endMs']);
             $entries[$range['startMs']] = "[$start – $end]";
+        }
+        if ($format === 'plain') {
+            return [self::TEXT => implode("\n\n", array_column($draft['segments'], 'text')) . "\n"];
         }
         ksort($entries, SORT_NUMERIC);
         return [self::TEXT => implode("\n\n", $entries) . "\n", self::CAPTIONS => implode("\n\n", $cues) . "\n"];

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="mod/rayeshassistant/db" VERSION="20261202" COMMENT="Native Rayesh Assistant configuration">
+<XMLDB PATH="mod/rayeshassistant/db" VERSION="20261207" COMMENT="Native Rayesh Assistant configuration">
   <TABLES>
     <TABLE NAME="rayeshassistant" COMMENT="One native assistant activity configuration">
       <FIELDS>
@@ -42,6 +42,7 @@
         <FIELD NAME="status" TYPE="char" LENGTH="16" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="mode" TYPE="char" LENGTH="12" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="citationsjson" TYPE="text" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="answerjson" TYPE="text" NOTNULL="false" SEQUENCE="false"/>
         <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
       </FIELDS>
       <KEYS>

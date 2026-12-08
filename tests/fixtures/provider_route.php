@@ -60,6 +60,9 @@ namespace core {
     class http_client {
         public function post(string $url, array $options): object {
             $GLOBALS['provider_requests'][] = ['url' => $url, 'options' => $options];
+            if (!empty($GLOBALS['provider_queue'])) {
+                $GLOBALS['provider_body'] = array_shift($GLOBALS['provider_queue']);
+            }
             return new class {
                 public function getStatusCode(): int {
                     return $GLOBALS['provider_status'];
@@ -111,21 +114,23 @@ namespace {
     expect_failure($generate, 'ai_route_unconfigured');
     $provider_config = ['ai_engine' => 'avalai', 'avalai_endpoint' => 'https://provider.invalid/v1'];
     expect_failure($generate, 'ai_route_unconfigured');
-    $provider_config['avalai_api_key'] = 'synthetic-credential';
-    $provider_config['avalai_endpoint'] = 'http://provider.invalid/v1';
-    expect_failure($generate, 'ai_route_unconfigured');
-    $provider_config['avalai_endpoint'] = 'https://name:password@provider.invalid/v1';
-    expect_failure($generate, 'ai_route_unconfigured');
     check($provider_requests === [], 'Unavailable routes must make no provider request.');
-
-    $provider_config['avalai_endpoint'] = 'https://provider.invalid/v1';
+    $provider_config['avalai_api_key'] = 'synthetic-credential';
+    $provider_config['avalai_endpoint'] = 'https://ignored.invalid/v1';
     check($generate() === [['name' => 'fixture']], 'The configured AvalAI route should return decoded questions.');
     $request = $provider_requests[0];
-    check($request['url'] === 'https://provider.invalid/v1/chat/completions', 'The configured endpoint should be used.');
+    check($request['url'] === 'https://api.avalai.ir/v1/chat/completions', 'Use the fixed AvalAI endpoint.');
     check($request['options']['verify'] === true, 'TLS certificate verification should be explicit.');
     check($request['options']['allow_redirects'] === false, 'Provider redirects should be disabled.');
     check($request['options']['read_timeout'] > 0, 'Streaming reads should have a deadline.');
     check($request['options']['headers']['Authorization'] === 'Bearer synthetic-credential', 'Use the configured credential.');
+
+    $generatequiz = static fn() => \local_aiquizgen\ai_service::execute_generation(['questionCount' => 10], 'Quiz input');
+    $provider_body = '{"choices":[{"finish_reason":"length","message":{"content":"{\"questions\":["}}]}';
+    expect_failure($generatequiz, 'ai_quiz_response_truncated');
+    $quizrequest = json_decode(end($provider_requests)['options']['body'], true, flags: JSON_THROW_ON_ERROR);
+    check($quizrequest['max_tokens'] >= 7680, 'A ten-question quiz needs more output room than single-question editing.');
+    check($quizrequest['response_format'] === ['type' => 'json_object'], 'Ask the provider for JSON responses.');
 
     $provider_config['mastra_endpoint'] = 'https://workflow.invalid/generate';
     $provider_config['mastra_api_key'] = 'synthetic-workflow-credential';
@@ -133,7 +138,7 @@ namespace {
     $provider_body = 'sensitive-response-marker';
     $failure = expect_failure($generate, 'avalai_api_error');
     check(!str_contains($failure, $provider_body), 'Provider errors must omit response bodies.');
-    check(count($provider_requests) === 2, 'Terminal provider failures must make one request.');
+    check(count($provider_requests) === 3, 'Terminal provider failures must make one request.');
 
     $provider_status = 200;
     $failure = expect_failure($generate, 'json_parse_error');
@@ -152,28 +157,69 @@ namespace {
     expect_failure(static fn() => \local_aiquizgen\ai_service::execute_generation([], $large), 'ai_request_invalid');
     check(count($provider_requests) === $requestcount, 'Oversize submissions must stay local.');
 
-    $provider_config = ['ai_engine' => 'mastra_hybrid', 'mastra_endpoint' => 'https://workflow.invalid/generate'];
-    expect_failure($generateworkflow, 'ai_route_unconfigured');
-    $provider_config['mastra_api_key'] = 'synthetic-workflow-credential';
-    $provider_body = '{"finalQuestions":[{"name":"fixture"}]}';
-    $requestcount = count($provider_requests);
-    expect_failure($generate, 'mastra_reprompt_unsupported');
-    check(count($provider_requests) === $requestcount, 'Mastra re-prompt requests must stay local.');
-    check($generateworkflow() === [['name' => 'fixture']], 'The configured Mastra route should return questions.');
-    check(end($provider_requests)['url'] === 'https://workflow.invalid/generate/start', 'Use the selected workflow endpoint.');
-    $provider_body = '{"unexpected":"sensitive response"}';
-    $failure = expect_failure($generateworkflow, 'json_parse_error');
-    check(!str_contains($failure, 'sensitive response'), 'Workflow result errors must omit generated content.');
-    check(str_contains($failure, end($provider_requests)['options']['headers']['X-Request-ID']),
-        'Invalid Mastra result shapes must preserve request correlation.');
-    $provider_status = 500;
-    expect_failure($generateworkflow, 'mastra_http_error');
+    require __DIR__ . '/../../plugins/local/rayeshcore/classes/avalai_embeddings.php';
+    $provider_body = json_encode(['embeddings' => [['values' => array_fill(0, 256, 1)]]]);
+    $vectors = \local_rayeshcore\avalai_embeddings::vectors(['test'], 'RETRIEVAL_QUERY');
+    check($vectors[0][0] === 0.0625, 'Normalize the provider vector.');
+    $request = end($provider_requests);
+    check($request['url'] === 'https://api.avalai.ir/v1beta/models/gemini-embedding-001:batchEmbedContents',
+        'Use native AvalAI embeddings.');
+    check(json_decode($request['options']['body'], true)['requests'][0]['taskType'] === 'RETRIEVAL_QUERY',
+        'Preserve the retrieval task.');
+    $provider_body = '{"embeddings":[]}';
+    expect_failure(static fn() => \local_rayeshcore\avalai_embeddings::vectors(['sample'], 'RETRIEVAL_DOCUMENT'),
+        'processingunavailable');
 
-    $provider_config = ['ai_engine' => 'moodle_ai'];
+    $provider_body = json_encode(['choices' => [['finish_reason' => 'stop',
+        'message' => ['content' => json_encode(['supported' => true, 'answer' => 'A grounded answer [1].'])]]]]);
+    $chat = static fn() => \local_aiquizgen\ai_service::answer_chat('Question', 'explain', [['text' => 'Evidence']]);
+    check($chat() === 'A grounded answer [1].', 'Return the generated teaching response.');
+    $payload = json_decode(end($provider_requests)['options']['body'], true);
+    check($payload['model'] === 'gpt-6-luna', 'Chat must use Luna independently of the quiz model.');
+    check($payload['messages'][0]['role'] === 'system', 'Keep the grounding policy separate from source input.');
+    $provider_body = json_encode(['choices' => [['finish_reason' => 'length',
+        'message' => ['content' => json_encode(['supported' => true, 'answer' => 'Incomplete'])]]]]);
+    expect_failure($chat, 'json_parse_error');
+    $provider_body = json_encode(['choices' => [['finish_reason' => 'stop',
+        'message' => ['content' => json_encode(['supported' => false, 'answer' => ''])]]]]);
+    check($chat() === null, 'Abstain when evidence is insufficient.');
+
+    $teaching = static fn() => \local_aiquizgen\ai_service::answer_chat('Question', 'explain', [['text' => 'Evidence']], true);
+    $provider_body = json_encode(['choices' => [['finish_reason' => 'stop',
+        'message' => ['content' => json_encode(['supported' => false, 'answer' => '',
+            'general' => 'A general explanation.', 'clarification' => 'Which property?'])]]]]);
+    check($teaching()['general'] === 'A general explanation.', 'Preserve the labeled general explanation.');
+    $provider_body = json_encode(['choices' => [['finish_reason' => 'stop',
+        'message' => ['content' => json_encode(['supported' => true, 'answer' => 'Invalid source [9].',
+            'general' => '', 'clarification' => ''])]]]]);
+    expect_failure($teaching, 'json_parse_error');
+
+    $completion = static fn(array $data) => json_encode(['choices' => [['finish_reason' => 'stop',
+        'message' => ['content' => json_encode($data)]]]]);
+    foreach (['supported', 'unsupported', 'uncertain'] as $verdict) {
+        $provider_queue = [
+            $completion(['supported' => true, 'answer' => 'A course claim [1].', 'general' => '', 'clarification' => '']),
+            $completion(['verdicts' => [['id' => 0, 'verdict' => $verdict]]]),
+        ];
+        if ($verdict === 'supported') {
+            check($teaching()['answer'] === 'A course claim [1].', 'Release a verified course answer.');
+            $verification = end($provider_requests);
+            $generation = $provider_requests[count($provider_requests) - 2];
+            check($verification['options']['timeout'] <= $generation['options']['timeout'], 'Share one answer deadline.');
+        } else {
+            expect_failure($teaching, 'json_parse_error');
+        }
+        check(!$provider_queue, 'Consume exactly generation and verification responses.');
+    }
+    $provider_body = json_encode(['choices' => [['finish_reason' => 'stop',
+        'message' => ['content' => json_encode(['supported' => false, 'answer' => '',
+            'general' => 'Pretended evidence [1].', 'clarification' => ''])]]]]);
+    expect_failure($teaching, 'json_parse_error');
+
+    $provider_config = ['ai_engine' => 'mastra_hybrid', 'mastra_api_key' => 'synthetic'];
     $requestcount = count($provider_requests);
-    expect_failure($generate, 'ai_moodle_disabled');
-    check(count($provider_requests) === $requestcount,
-        'Legacy Moodle AI configuration must fail before dispatch or fallback.');
+    expect_failure($generateworkflow, 'ai_route_unconfigured');
+    check(count($provider_requests) === $requestcount, 'Legacy provider settings cannot dispatch requests.');
 
     echo "Provider route fixture passed.\n";
 }

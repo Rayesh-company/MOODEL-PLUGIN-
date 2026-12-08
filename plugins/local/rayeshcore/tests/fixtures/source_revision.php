@@ -80,6 +80,29 @@ try {
         throw new RuntimeException('The saved revision did not resolve to its verified source bytes.');
     }
 
+    $pdf = $fs->create_file_from_string([
+        'contextid' => $cmcontext->id,
+        'component' => 'mod_resource',
+        'filearea' => 'content',
+        'itemid' => 0,
+        'filepath' => '/scans/',
+        'filename' => 'attachment.pdf',
+        'sortorder' => 0,
+    ], '%PDF attachment fixture');
+    $listed = \local_rayeshcore\source_registry::list_resources($course->id);
+    if (array_column($listed, 'fileid') !== [(int) $file->get_id(), (int) $pdf->get_id()]) {
+        throw new RuntimeException('Studio must list PDFs attached to an eligible File resource.');
+    }
+    $attachment = $register($resource->cmid, $pdf->get_id());
+    if ($resolve($attachment->id)->get_id() !== $pdf->get_id()) {
+        throw new RuntimeException('The attachment revision resolved to another file in the same activity.');
+    }
+    $pdf->delete();
+    $expectfailure(static fn() => $resolve($attachment->id), 'sourcechanged');
+    if ($resolve($original->id)->get_id() !== $file->get_id()) {
+        throw new RuntimeException('The primary file must stay available after an attachment is removed.');
+    }
+
     $file->delete();
     $replacement = $fs->create_file_from_string([
         'contextid' => $cmcontext->id,

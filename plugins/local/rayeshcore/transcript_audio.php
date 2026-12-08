@@ -17,4 +17,5 @@ $review = transcript_editor::read($courseid, $revisionid);
 header('Cache-Control: private, no-store');
 header('Content-Disposition: inline');
 header('X-Content-Type-Options: nosniff');
-readfile_accel($review['recording']['file'], 'audio/wav', true);
+$file = $review['recording']['file'];
+readfile_accel($file, $file->get_mimetype(), true);

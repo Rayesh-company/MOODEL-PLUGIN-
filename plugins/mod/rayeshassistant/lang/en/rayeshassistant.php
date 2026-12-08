@@ -1,4 +1,6 @@
 <?php
+$string['generalknowledge'] = 'General knowledge explanation';
+$string['privacy:metadata:turn:answerjson'] = 'Saved teaching response and general knowledge explanation.';
 // This file is part of Moodle - http://moodle.org/
 // Licensed under the GNU General Public License, version 3 or later.
 
@@ -29,7 +31,7 @@ $string['mode_practice'] = 'Practice course material';
 $string['modulename'] = 'Rayesh Assistant';
 $string['modulename_help'] = 'Configure an assistant for approved course materials and choose its teaching mode and history retention.';
 $string['modulenameplural'] = 'Rayesh Assistants';
-$string['nosources'] = 'No eligible course materials are available. An authorized teacher can index a published transcript in Rayesh Studio.';
+$string['nosources'] = 'No approved, indexed course materials are available. In Rayesh Studio, finish extracting the document or transcribing the recording, then review and approve the text. Uploaded files and unfinished preparation jobs do not appear here.';
 $string['pluginadministration'] = 'Rayesh Assistant settings';
 $string['pluginname'] = 'Rayesh Assistant';
 $string['privacy:metadata:turn'] = 'Private questions and their response history in a Rayesh Assistant activity.';
@@ -54,3 +56,12 @@ $string['sources'] = 'Approved course materials';
 $string['sources_help'] = 'Select the published and indexed materials included in this Assistant. Moodle checks each learner’s access to each selection.';
 $string['teachingsettings'] = 'Teaching and privacy settings';
 $string['taskpurgehistory'] = 'Purge expired Rayesh Assistant conversations';
+
+$string['questionexample'] = 'For example, how do the concepts from this week relate to each other?';
+$string['searchsources'] = 'Search approved materials';
+$string['setupheading'] = 'Course materials needed';
+$string['setupteacher'] = 'Open the settings and choose the approved course materials learners can ask about.';
+$string['setuplearner'] = 'Your teacher needs to add approved course materials before you can ask questions here.';
+$string['setupaction'] = 'Choose Assistant materials';
+$string['documentpage'] = 'page {$a->page}, passage {$a->paragraph}';
+$string['documentparagraph'] = 'passage {$a->paragraph}';

@@ -147,58 +147,7 @@ class text_extractor {
             }
         }
 
-        // Tier 3: OCR Fallback for scanned or vector-path PDFs (e.g. Persian university slides)
-        if (self::is_cmd_available('pdftoppm') && self::is_cmd_available('tesseract')) {
-            $ocrtext = self::extract_pdf_ocr($filepath, $maxchars);
-            if (mb_strlen($ocrtext) >= 20) {
-                return $ocrtext;
-            }
-        }
-
         return '';
-    }
-
-    /**
-     * OCR fallback for scanned or vectorized slide PDFs.
-     *
-     * @param string $filepath
-     * @param int $maxchars
-     * @return string
-     */
-    protected static function extract_pdf_ocr(string $filepath, int $maxchars): string {
-        $tempdir = make_temp_directory('aiquizgen_ocr_' . uniqid());
-        $prefix = $tempdir . '/slide';
-
-        // Render first 8 pages at 150 DPI for rapid OCR.
-        $ppmcmd = 'pdftoppm -f 1 -l 8 -png -r 150 ' . escapeshellarg($filepath) . ' ' . escapeshellarg($prefix) . ' 2>/dev/null';
-        @exec($ppmcmd);
-
-        $images = glob($prefix . '-*.png');
-        if (!$images) {
-            @rmdir($tempdir);
-            return '';
-        }
-        sort($images);
-
-        $ocrtext = '';
-        foreach ($images as $img) {
-            $tesscmd = 'tesseract ' . escapeshellarg($img) . ' stdout -l fas+eng --psm 6 2>/dev/null';
-            $output = shell_exec($tesscmd);
-            if ($output) {
-                $ocrtext .= "\n" . trim($output);
-            }
-            @unlink($img);
-            if (mb_strlen($ocrtext) >= $maxchars) {
-                break;
-            }
-        }
-
-        foreach (glob($tempdir . '/*') as $f) {
-            @unlink($f);
-        }
-        @rmdir($tempdir);
-
-        return self::clean_text($ocrtext, $maxchars);
     }
 
     /**

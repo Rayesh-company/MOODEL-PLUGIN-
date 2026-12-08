@@ -108,6 +108,10 @@ $overall_avg_grade = count($all_grades) > 0
     : '-';
 
 $templatecontext = [
+    'studiofile' => optional_param('studiofile', 0, PARAM_INT),
+    'studiourl' => get_config('local_rayeshcore', 'version') && has_all_capabilities(
+        ['local/rayeshcore:usestudio', 'local/rayeshcore:manageartifacts'], $context)
+        ? (new moodle_url('/local/rayeshcore/studio.php', ['id' => $course->id]))->out(false) : '',
     'courseid' => $course->id,
     'coursename' => $course->fullname,
     'userid' => $USER->id,
