@@ -76,6 +76,8 @@ Point `RAYESH_TEST_DATABASE_URL` at a disposable database named `rayesh_processi
 
 Run `python -m pip install -r backend/requirements-preparation.txt`, install FFmpeg on PATH, then run `./backend/start-local.ps1` from the plugin checkout. The script starts the adjacent Moodle Compose installation and a file-preparation worker. Moodle holds the provider credential in Quiz Generator settings. The worker reads it through the Moodle CLI inside the development web container. No model files are required.
 
+For the updated PDF preparation path, install the current preparation requirements and restart the file-preparation worker before enabling the updated Moodle plugin. The worker reads both the existing source directories and the versioned PDF directories. A teacher can open an existing prepared PDF, choose **Prepare PDF with updated text extraction**, review the excerpts, and approve them. If the excerpts changed, Moodle lists the new publication as **Updated PDF extraction**. Select that publication in the Assistant activity settings to switch the learner's source. Selecting the previous publication restores its scope.
+
 The teacher selects a course file and explicitly starts preparation. FFmpeg decodes audio, Gemini 3.8 Flash transcribes speech on AvalAI, and Moodle holds the timestamped draft for review. PDF pages with extractable text use their text layer. Pages without text go to Gemini as images. Teachers can generate quiz questions from prepared text or approve material for the course Assistant. The Assistant embeds approved passages and learner queries through AvalAI and displays eligible citations.
 
 ### Rollout plan

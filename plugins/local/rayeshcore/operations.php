@@ -29,6 +29,8 @@ echo html_writer::tag('form',
     ['method' => 'get', 'action' => $url->out_omit_querystring(), 'class' => 'mb-3'],
 );
 
+echo html_writer::tag('p', s(get_string('operationsunresolvedjobs', 'local_rayeshcore', $local['unresolvedjobs'])));
+
 if ($local['erasure'] !== null) {
     echo $OUTPUT->heading(get_string('processing_erasure_task', 'local_rayeshcore'), 3);
     echo html_writer::tag('p', s(get_string('processing_erasure_totals', 'local_rayeshcore', (object) $local['erasure'])));

@@ -102,6 +102,7 @@ namespace core_ai\aiactions {
 
 namespace {
     require __DIR__ . '/../../classes/ai_service.php';
+    require __DIR__ . '/../../classes/assistant_clarification.php';
 
     $provider_config = [];
     $provider_requests = [];
@@ -188,7 +189,8 @@ namespace {
     $provider_body = json_encode(['choices' => [['finish_reason' => 'stop',
         'message' => ['content' => json_encode(['supported' => false, 'answer' => '',
             'general' => 'A general explanation.', 'clarification' => 'Which property?'])]]]]);
-    check($teaching()['general'] === 'A general explanation.', 'Preserve the labeled general explanation.');
+    check($teaching() === ['answer' => '', 'general' => 'A general explanation.', 'clarification' => 'details'],
+        'Use the general clarification option for free-form provider content.');
     $provider_body = json_encode(['choices' => [['finish_reason' => 'stop',
         'message' => ['content' => json_encode(['supported' => true, 'answer' => 'Invalid source [9].',
             'general' => '', 'clarification' => ''])]]]]);
@@ -196,6 +198,10 @@ namespace {
 
     $completion = static fn(array $data) => json_encode(['choices' => [['finish_reason' => 'stop',
         'message' => ['content' => json_encode($data)]]]]);
+    $provider_body = $completion(['supported' => false, 'answer' => '', 'general' => '', 'clarification' => 'comparison']);
+    $requestcount = count($provider_requests);
+    check($teaching()['clarification'] === 'comparison' && count($provider_requests) === $requestcount + 1,
+        'Keep an allowed clarification option without requesting verification.');
     foreach (['supported', 'unsupported', 'uncertain'] as $verdict) {
         $provider_queue = [
             $completion(['supported' => true, 'answer' => 'A course claim [1].', 'general' => '', 'clarification' => '']),
@@ -215,6 +221,39 @@ namespace {
         'message' => ['content' => json_encode(['supported' => false, 'answer' => '',
             'general' => 'Pretended evidence [1].', 'clarification' => ''])]]]]);
     expect_failure($teaching, 'json_parse_error');
+
+    foreach ([
+        ['supported' => true, 'answer' => 'A course claim [1] [1۲].', 'general' => '', 'clarification' => ''],
+        ['supported' => false, 'answer' => '', 'general' => 'A general explanation [۱].', 'clarification' => ''],
+        ['supported' => false, 'answer' => '', 'general' => '', 'clarification' => 'Which property [١]?'],
+    ] as $localizedmarker) {
+        $provider_body = $completion($localizedmarker);
+        $requestcount = count($provider_requests);
+        expect_failure($teaching, 'json_parse_error');
+        check(count($provider_requests) === $requestcount + 1, 'Reject invalid localized markers before verification.');
+    }
+
+    $requestcount = count($provider_requests);
+    $provider_body = $completion(['supported' => true, 'answer' => 'A course claim [1].',
+        'general' => '', 'clarification' => '']);
+    $checks = 0;
+    $authorize = static function () use (&$checks): void {
+        if (++$checks === 2) {
+            throw new \moodle_exception('fixture_scope_changed', 'local_aiquizgen');
+        }
+    };
+    expect_failure(static fn() => \local_aiquizgen\ai_service::answer_chat('Question', 'explain',
+        [['text' => 'Evidence']], true, $authorize), 'fixture_scope_changed');
+    check($checks === 2 && count($provider_requests) === $requestcount + 1,
+        'Recheck authorization before sending evidence to the verifier.');
+
+    $requestcount = count($provider_requests);
+    $denyembedding = static function (): never {
+        throw new \moodle_exception('fixture_scope_changed', 'local_aiquizgen');
+    };
+    expect_failure(static fn() => \local_rayeshcore\avalai_embeddings::vectors(['Evidence'], 'RETRIEVAL_DOCUMENT',
+        $denyembedding), 'fixture_scope_changed');
+    check(count($provider_requests) === $requestcount, 'A denied document batch must never reach transport.');
 
     $provider_config = ['ai_engine' => 'mastra_hybrid', 'mastra_api_key' => 'synthetic'];
     $requestcount = count($provider_requests);

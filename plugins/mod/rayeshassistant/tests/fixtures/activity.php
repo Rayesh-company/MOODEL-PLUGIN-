@@ -182,10 +182,12 @@ try {
     $deniedadder = $login($noadd, $password);
     $firstview = new moodle_url('/mod/rayeshassistant/view.php', ['id' => $first->coursemodule]);
     $secondview = new moodle_url('/mod/rayeshassistant/view.php', ['id' => $second->coursemodule]);
-    $assert(str_contains($http($viewer, $firstview), 'Teaching mode: Practice course material')
-        && !str_contains($http($outside, $firstview), 'Teaching mode: Practice course material'),
+    $practicelabel = '>' . s(get_string('mode_practice', 'mod_rayeshassistant')) . '</p>';
+    $explainlabel = '>' . s(get_string('mode_explain', 'mod_rayeshassistant')) . '</p>';
+    $assert(str_contains($http($viewer, $firstview), $practicelabel)
+        && !str_contains($http($outside, $firstview), $practicelabel),
         'The grouped native Assistant did not enforce its native group availability.');
-    $assert(str_contains($http($outside, $secondview), 'Teaching mode: Explain course material'),
+    $assert(str_contains($http($outside, $secondview), $explainlabel),
         'The active enrolled learner could not open the independently accessible second instance.');
     $add = new moodle_url('/course/modedit.php', ['add' => 'rayeshassistant', 'course' => $course->id, 'section' => 1]);
     $edit = new moodle_url('/course/modedit.php', ['update' => $first->coursemodule]);
@@ -211,23 +213,24 @@ try {
         CURLOPT_URL => $edit->out(false), CURLOPT_POST => true,
         CURLOPT_POSTFIELDS => http_build_query(array_replace($params, [
             'name' => 'Forged assistant source', 'mode' => 'practice', 'retentiondays' => 7,
-            'sourceids' => [$foreignsource], 'submitbutton' => 1,
+            'sourceids' => [$foreignsource], 'submitbutton' => 1, 'availabilityconditionsjson' => $availability,
         ])),
     ]);
     $body = curl_exec($editor);
     $currentname = (string) $DB->get_field('rayeshassistant', 'name', ['id' => $first->instance]);
     $currentscope = activity::publication_ids($first->instance);
-    $assert($body !== false && $currentname === 'Assistant restricted fixture' && $currentscope === [$expectedsource],
-        sprintf('The native form persisted a forged cross-course selection. HTTP %d, name unchanged: %s, scope unchanged: %s.',
+    $assert(is_string($body) && str_contains($body, s(get_string('invalidsources', 'mod_rayeshassistant')))
+        && $currentname === 'Assistant restricted fixture' && $currentscope === [$expectedsource],
+        sprintf('The native form failed to reject the cross-course selection. HTTP %d, name unchanged: %s, scope unchanged: %s.',
             curl_getinfo($editor, CURLINFO_RESPONSE_CODE), $currentname === 'Assistant restricted fixture' ? 'yes' : 'no',
             $currentscope === [$expectedsource] ? 'yes' : 'no'));
     \core\session\manager::set_user($admin);
     set_coursemodule_visible($first->coursemodule, 0);
-    $assert(!str_contains($http($viewer, $firstview), 'Teaching mode: Practice course material'),
+    $assert(!str_contains($http($viewer, $firstview), $practicelabel),
         'A learner could still see a native hidden Assistant.');
     $manual = $DB->get_record('enrol', ['courseid' => $course->id, 'enrol' => 'manual'], '*', MUST_EXIST);
     enrol_get_plugin('manual')->update_user_enrol($manual, $outsider->id, ENROL_USER_SUSPENDED);
-    $assert(!str_contains($http($outside, $secondview), 'Teaching mode: Explain course material'),
+    $assert(!str_contains($http($outside, $secondview), $explainlabel),
         'A learner could still see the Assistant after suspension of the active course enrolment.');
 
     \core\session\manager::set_user($teacher);

@@ -34,22 +34,25 @@ final class answer {
         if (!$publicationids) {
             return self::outcome('unavailable', $instance->mode);
         }
-        $result = course_knowledge::search($courseid, $question, 3, $publicationids, true);
+        $unavailable = self::outcome('unavailable', $instance->mode);
+        $scopecheck = self::dispatch_check($cmid, self::outcome('abstain', $instance->mode), $publicationids);
+        $result = course_knowledge::search($courseid, $question, 3, $publicationids, true, $scopecheck);
         if ($result['status'] !== 'ready') {
-            return self::outcome('unavailable', $instance->mode);
+            return self::release_buffered($cmid, $unavailable, $publicationids);
         }
         $response = self::release_buffered($cmid, [
             'status' => $result['hits'] ? 'grounded' : 'abstain',
             'mode' => $instance->mode,
             'citations' => $result['hits'],
-        ]);
+        ], $publicationids);
         if (!in_array($response['status'], ['grounded', 'abstain'], true)) {
             return $response;
         }
         try {
-            $text = \local_aiquizgen\ai_service::answer_chat($question, $response['mode'], $response['citations'], true);
+            $text = \local_aiquizgen\ai_service::answer_chat($question, $response['mode'], $response['citations'], true,
+                self::dispatch_check($cmid, $response, $publicationids));
         } catch (moodle_exception) {
-            return self::outcome('unavailable', $response['mode']);
+            return self::release_buffered($cmid, $unavailable, $publicationids);
         }
         $response += $text;
         $response['status'] = match (true) {
@@ -58,7 +61,17 @@ final class answer {
             $text['clarification'] !== '' => 'clarify',
             default => 'abstain',
         };
-        return self::release_buffered($cmid, $response);
+        return self::release_buffered($cmid, $response, $publicationids);
+    }
+
+    /** Recheck a buffered payload immediately before each provider dispatch. */
+    private static function dispatch_check(int $cmid, array $response, array $publicationids): callable {
+        return static function () use ($cmid, $response, $publicationids): void {
+            $current = self::release_buffered($cmid, $response, $publicationids);
+            if ($current['status'] !== $response['status']) {
+                throw new moodle_exception('activityunavailable', 'mod_rayeshassistant');
+            }
+        };
     }
 
     /**
@@ -66,9 +79,10 @@ final class answer {
      *
      * @param int $cmid Moodle Assistant course-module ID
      * @param array $response provisional answer generated in this request
+     * @param int[]|null $publicationids publication scope captured at request start
      * @return array final authorized outcome
      */
-    public static function release_buffered(int $cmid, array $response): array {
+    public static function release_buffered(int $cmid, array $response, ?array $publicationids = null): array {
         $access = activity::refresh_view($cmid);
         if (!$access) {
             return self::outcome('unavailable', $response['mode']);
@@ -81,7 +95,7 @@ final class answer {
             return self::outcome('unavailable', $access['instance']->mode);
         }
         $scope = activity::publication_ids((int) $access['instance']->id);
-        if (!$scope) {
+        if (!$scope || ($publicationids !== null && $scope !== $publicationids)) {
             return self::outcome('unavailable', $response['mode']);
         }
         if (!$response['citations']) {

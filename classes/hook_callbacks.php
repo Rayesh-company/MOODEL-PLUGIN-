@@ -19,40 +19,42 @@ use context_course;
 class hook_callbacks {
 
     /**
-     * Injects the AI Quiz Generator tab into the course secondary navigation.
+     * Adds the course workspace to the secondary navigation.
      *
      * @param secondary_extend $hook
      */
     public static function secondary_extend(secondary_extend $hook): void {
-        global $CFG, $PAGE;
-
-        if (get_config('local_aiquizgen', 'enablecoursetab') === '0') {
-            return;
-        }
+        global $PAGE;
 
         $context = $PAGE->context ?? null;
-        if (!$context) {
+        if (!$context instanceof context_course || $context->instanceid == SITEID
+                || get_config('local_aiquizgen', 'enablecoursetab') === '0') {
             return;
         }
 
-        // Ensure we are inside a course context (not site home).
-        if ($context->contextlevel == CONTEXT_COURSE && $context->instanceid != SITEID) {
-            $courseid = $context->instanceid;
-
-            // Only show to users with permission to generate quizzes.
-            if (has_capability('local/aiquizgen:generate', $context)) {
-                $secondary = $hook->get_secondaryview();
-                if ($secondary->get('local_aiquizgen') || $secondary->get('local_aiquizgen_tab')) {
-                    return;
-                }
-                $secondary->add(
-                    get_string('pluginname', 'local_aiquizgen'),
-                    new moodle_url('/local/aiquizgen/view.php', ['id' => $courseid]),
-                    navigation_node::TYPE_CUSTOM,
-                    null,
-                    'local_aiquizgen_tab'
-                );
+        $courseid = $context->instanceid;
+        if (moodle_plus_access::is_enabled_for($courseid)) {
+            if (!moodle_plus_access::is_operator($context)) {
+                return;
             }
+            $url = new moodle_url('/local/aiquizgen/moodleplus.php', ['id' => $courseid]);
+            $label = get_string('pluginname', 'local_aiquizgen');
+        } else {
+            if (!has_capability('local/aiquizgen:generate', $context)) {
+                return;
+            }
+            $url = new moodle_url('/local/aiquizgen/view.php', ['id' => $courseid]);
+            $label = get_string('legacyquizgenerator', 'local_aiquizgen');
+        }
+
+        $secondary = $hook->get_secondaryview();
+        if (!$secondary->get('local_aiquizgen') && !$secondary->get('local_aiquizgen_tab')) {
+            $secondary->add($label, $url, navigation_node::TYPE_CUSTOM, null, 'local_aiquizgen_tab');
+        }
+        if (moodle_plus_operations::can_view_course($context) && !$secondary->get('local_aiquizgen_reports')) {
+            $secondary->add(get_string('operations_course', 'local_aiquizgen'),
+                new moodle_url('/local/aiquizgen/operations.php', ['courseid' => $courseid]),
+                navigation_node::TYPE_CUSTOM, null, 'local_aiquizgen_reports');
         }
     }
 }

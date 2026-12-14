@@ -2,3 +2,8 @@
     max-inline-size: 48rem;
     margin-inline: auto;
 }
+
+.rayesh-assistant .assistant-citation:target {
+    outline: 0.125rem solid currentColor;
+    outline-offset: 0.25rem;
+}

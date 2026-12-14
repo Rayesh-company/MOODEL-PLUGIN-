@@ -78,6 +78,80 @@ class PrepareMediaTest(unittest.TestCase):
         self.assertEqual(self.read("result.json")["pages"][0]["text"], "Recognized page")
         unavailable.assert_not_called()
 
+    def test_versioned_pdf_keeps_legacy_result_and_checkpoint_separate(self):
+        with pymupdf.open() as pdf:
+            page = pdf.new_page()
+            page.insert_text((20, 50), "Native text " * 15, fontsize=6)
+            self.queue(pdf.tobytes(), "pdf")
+
+        provider = mock.Mock(side_effect=AssertionError("Native text must not need OCR"))
+        prepare_media.process_request(self.job, self.data, provider)
+        legacy = self.read("result.json")
+        self.assertNotIn("extractorProfile", legacy)
+
+        self.job /= prepare_media.PDF_PROFILE
+        self.job.mkdir()
+        request = {**self.identity, "extractorProfile": prepare_media.PDF_PROFILE}
+        prepare_media.write_json(self.job / "request.json", request)
+        prepare_media.process_request(self.job, self.data, provider)
+
+        result = self.read("result.json")
+        self.assertEqual(result["extractorProfile"], prepare_media.PDF_PROFILE)
+        self.assertEqual(result["pages"], legacy["pages"])
+        self.assertEqual(self.read("checkpoints/page-1.json")["identity"], request)
+        self.assertEqual(prepare_media.read_json(self.job.parent / "result.json"), legacy)
+        provider.assert_not_called()
+
+    def test_sparse_logical_text_replaces_stale_fallback_with_full_page_ocr(self):
+        self.assert_full_page_fallback("شماره صفحه", stale_fallback=True)
+
+    def test_blank_logical_text_uses_full_page_ocr(self):
+        self.assert_full_page_fallback(" \r\n ")
+
+    def assert_full_page_fallback(self, logical_text, *, stale_fallback=False):
+        with pymupdf.open() as pdf:
+            page = pdf.new_page(width=300, height=200)
+            page.insert_text((20, 50), "Visible body of the page")
+            self.queue(pdf.tobytes(), "pdf")
+        self.job /= prepare_media.PDF_PROFILE
+        self.job.mkdir()
+        self.identity["extractorProfile"] = prepare_media.PDF_PROFILE
+        prepare_media.write_json(self.job / "request.json", self.identity)
+
+        recognized = "متن کامل صفحه"
+        if stale_fallback:
+            prepare_media.checkpoint(self.job, "page-1-full-ocr", self.identity, [1, 2],
+                                     lambda: {"text": logical_text, "method": "text"})
+        logical_document = mock.MagicMock()
+        logical_page = logical_document.__enter__.return_value.__getitem__.return_value
+        logical_page.get_textpage.return_value.get_text_bounded.return_value = logical_text
+        with (mock.patch.object(pymupdf.Page, "get_text", return_value="متن مرتب‌شده " * 20),
+              mock.patch.object(prepare_media.pypdfium2, "PdfDocument", return_value=logical_document),
+              mock.patch.object(prepare_media, "generate", return_value={"text": recognized}) as generate):
+            prepare_media.process_request(self.job, self.data, lambda: "test")
+
+        failure = prepare_media.read_json(self.job / "error.json")
+        self.assertIsNone(failure)
+        self.assertEqual(self.read("result.json")["pages"], [{"page": 1, "text": recognized, "method": "ocr"}])
+        generate.assert_called_once()
+        rendered = pymupdf.Pixmap(generate.call_args.args[2])
+        self.assertEqual((rendered.width, rendered.height), (600, 400))
+
+        # If the worker stopped before publishing the result, the completed OCR checkpoint is reusable.
+        (self.job / "result.json").unlink()
+        unavailable = mock.Mock(side_effect=AssertionError("The saved OCR must not need a credential"))
+        prepare_media.process_request(self.job, self.data, unavailable)
+        self.assertEqual(self.read("result.json")["pages"][0]["text"], recognized)
+        unavailable.assert_not_called()
+
+    def test_rejects_mismatched_pdf_profile(self):
+        self.queue(b"fixture", "pdf")
+        self.job /= prepare_media.PDF_PROFILE
+        self.job.mkdir()
+        prepare_media.write_json(self.job / "request.json", {**self.identity, "extractorProfile": "other"})
+        with self.assertRaisesRegex(prepare_media.PreparationError, "request_invalid"):
+            prepare_media.request_identity(self.job)
+
     def test_scanned_area_does_not_disappear_behind_native_heading(self):
         with pymupdf.open() as pdf, pymupdf.open() as scan:
             scanned = scan.new_page(width=200, height=200)

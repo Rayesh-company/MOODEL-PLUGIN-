@@ -1,5 +1,6 @@
 <?php
 use local_rayeshcore\artifact_registry;
+use local_rayeshcore\document_evidence;
 use local_rayeshcore\source_preparation;
 use local_rayeshcore\source_registry;
 use local_rayeshcore\studio_access;
@@ -35,8 +36,11 @@ $text = $queued ? implode("\n", array_column($result[$pdf ? 'pages' : 'segments'
     : \local_aiquizgen\text_extractor::extract_text($file, PHP_INT_MAX);
 $canreleasedocument = !$media && trim($text) !== '' && has_all_capabilities(
     ['local/rayeshcore:approve', 'local/rayeshcore:release'], $context);
-$excerpts = $canreleasedocument ? \local_rayeshcore\document_evidence::segments(
+$excerpts = $canreleasedocument ? document_evidence::segments(
     $pdf ? $result['pages'] : [['page' => 0, 'text' => $text]]) : [];
+$extractorprofile = $result['extractorProfile'] ?? null;
+$excerptshash = hash('sha256', json_encode($excerpts, JSON_THROW_ON_ERROR));
+$reviewhash = document_evidence::review_hash($excerptshash, $extractorprofile);
 if (data_submitted()) {
     require_sesskey();
     $action = required_param('action', PARAM_ALPHA);
@@ -52,8 +56,10 @@ if (data_submitted()) {
         redirect($url);
     }
     if ($action === 'approve' && $canreleasedocument) {
-        $publication = \local_rayeshcore\document_evidence::release($courseid, $sourceid, $excerpts,
-            required_param('hash', PARAM_ALPHANUM));
+        if (!hash_equals($reviewhash, required_param('hash', PARAM_ALPHANUM))) {
+            throw new moodle_exception('sourcechanged', 'local_rayeshcore');
+        }
+        $publication = document_evidence::release($courseid, $sourceid, $excerpts, $excerptshash, $extractorprofile);
         \local_rayeshcore\course_knowledge::index($courseid, $publication);
         redirect(new moodle_url('/local/rayeshcore/knowledge.php', ['id' => $courseid]),
             get_string('documentready', 'local_rayeshcore'));
@@ -121,7 +127,7 @@ if ($queued && !$result && !\local_aiquizgen\ai_service::avalai_configured()) {
     }
 } else if ($queued && !$result) {
     $failed = is_file("$directory/error.json");
-    $heartbeat = dirname($directory) . '/heartbeat';
+    $heartbeat = make_temp_directory('rayesh-avalai-preparation') . '/heartbeat';
     if (!is_file($heartbeat) || filemtime($heartbeat) < time() - 90) {
         echo $OUTPUT->notification(get_string('prepareworkeroffline', 'local_rayeshcore'));
     }
@@ -150,6 +156,10 @@ if ($queued && !$result && !\local_aiquizgen\ai_service::avalai_configured()) {
 } else if (trim($text) === '') {
     echo $OUTPUT->notification(get_string('preparationfailed', 'local_rayeshcore'));
 } else {
+    if (strtolower(pathinfo($file->get_filename(), PATHINFO_EXTENSION)) === 'pdf' && empty($result['extractorProfile'])) {
+        echo $OUTPUT->single_button(new moodle_url($url, ['action' => 'transcribe']),
+            get_string('prepareupdatedpdf', 'local_rayeshcore'), 'post');
+    }
     if (source_preparation::is_video($file) && empty($result['visualExtraction'])) {
         echo $OUTPUT->single_button(new moodle_url($url, ['action' => 'preparevisuals']),
             get_string('preparevisuals', 'local_rayeshcore'), 'post');
@@ -188,7 +198,7 @@ if ($queued && !$result && !\local_aiquizgen\ai_service::avalai_configured()) {
         . html_writer::div(nl2br(s($text)), 'my-2', ['dir' => 'auto']), ['class' => 'my-3', 'open' => 'open']);
     if ($excerpts) {
         echo $OUTPUT->single_button(new moodle_url($url, ['action' => 'approve',
-            'hash' => hash('sha256', json_encode($excerpts, JSON_THROW_ON_ERROR))]),
+            'hash' => $reviewhash]),
             get_string('approvedocument', 'local_rayeshcore'), 'post');
     }
 }

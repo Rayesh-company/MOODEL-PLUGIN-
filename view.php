@@ -22,7 +22,7 @@ require_capability('local/aiquizgen:generate', $context);
 
 $PAGE->set_course($course);
 $PAGE->set_url('/local/aiquizgen/view.php', ['id' => $course->id]);
-$PAGE->set_title(get_string('pluginname', 'local_aiquizgen') . ' - ' . $course->fullname);
+$PAGE->set_title(get_string('legacyquizgenerator', 'local_aiquizgen') . ' - ' . $course->fullname);
 $PAGE->set_heading($course->fullname);
 $PAGE->set_pagelayout('incourse');
 

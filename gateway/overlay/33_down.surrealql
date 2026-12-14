@@ -1,0 +1,8 @@
+DELETE transformation:moodle_flashcards WHERE name = "Flashcards" AND title = "Flashcards"
+AND description = "Practice one question at a time with an answer, explanation and source excerpt."
+AND prompt = "Create a short set of high-value recall questions. Test one idea per card. Avoid giving away the answer in the question. Explain why the answer follows from the material."
+AND apply_default = false AND model_id IS NONE AND quiz_profile IS NONE;
+DELETE transformation:moodle_study_guide WHERE name = "Study Guide" AND title = "Study Guide"
+AND description = "Study a learning goal, key concepts and source excerpts, then test your understanding."
+AND prompt = "Write a focused study guide. Start with one observable learning goal. Build from core concepts to applications or exceptions. End each concept with a self-test. Ask learners to explain how the concepts connect in the last self-test when possible."
+AND apply_default = false AND model_id IS NONE AND quiz_profile IS NONE;

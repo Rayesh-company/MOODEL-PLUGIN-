@@ -78,9 +78,10 @@ function local_aiquizgen_legacy_category_entries(int $categoryid, int $courseid)
           WHERE b.questioncategoryid = ?",
         [$categoryid]
     );
+    $qualifiedtypes = ['truefalse', 'shortanswer', 'multichoice', 'match', 'ordering', 'essay'];
     foreach ($types as $type) {
-        if ($type !== 'truefalse' || !question_bank::is_qtype_installed($type)) {
-            throw new RuntimeException('The category contains a question outside the qualified true/false repair lane.');
+        if (!in_array($type, $qualifiedtypes, true) || !question_bank::is_qtype_installed($type)) {
+            throw new RuntimeException('The category contains a question type outside the qualified legacy repair lane.');
         }
     }
 
@@ -97,7 +98,8 @@ if ($unknown) {
 if ($options['help']) {
     cli_writeln('Usage: php public/local/aiquizgen/cli/repair_legacy_question_banks.php');
     cli_writeln('  --courseid=ID --categoryid=ID --bankcmid=ID --operatorid=ID [--apply]');
-    cli_writeln('Plan or reparent one existing Rayesh true/false legacy category to an initialized same-course Question Bank.');
+    cli_writeln('Plan or reparent a Rayesh legacy category containing only qualified Moodle question types.');
+    cli_writeln('The destination must be an initialized Question Bank in the same course.');
     cli_writeln('Use --apply on a quiesced, backed-up copy. The default prints the plan.');
     exit;
 }

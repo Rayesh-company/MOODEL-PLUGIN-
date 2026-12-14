@@ -174,6 +174,10 @@ php public/local/aiquizgen/cli/repair_legacy_question_banks.php \
   --courseid=COURSE_ID --categoryid=CATEGORY_ID --bankcmid=BANK_MODULE_ID --operatorid=ADMIN_ID
 ```
 
-The qualified fixture covers true/false questions. Missing categories, missing contexts and uncertain ownership need case-specific recovery evidence. After applying, rerun the repair to verify idempotence, capture the preservation baseline, run the Test Legacy Bank Repair fixture on a fresh synthetic copy, and verify a Moodle restore before accepting the procedure.
+The repair is qualified for the native Rayesh question types True/False, Short Answer, Multiple Choice, Matching, Ordering, and Essay. Missing categories, missing contexts and uncertain ownership need case-specific recovery evidence. After applying, rerun the repair to verify idempotence, capture the preservation baseline, run the Test Legacy Bank Repair fixture on a fresh synthetic copy, and verify a Moodle restore before accepting the procedure.
+
+First seed the comparison course with `seed.php --native`. Then run `seed.php --qtype=TYPE` and `test_legacy_bank_repair.php --qtype=TYPE`. The default is `truefalse`. Other fixture values are `shortanswer`, `multichoice`, `match`, `ordering`, and `essay`. Start with a fresh qualification database and run the repair fixture before the Question Bank transfer task processes the legacy course.
+
+For multiple courses in one disposable stack, use `--defer-transfer` on each repair fixture. Take a preservation snapshot and Moodle backup with user data of every repaired course. Run the global Question Bank transfer task once all fixture courses have been repaired, then compare each source snapshot and restore each backup. Run `verify_course_restore.php --question-assets` against each post-transfer source and its restored counterpart. It compares pinned attempts, official grades, question options and assets on both versions. The asset checks cover question-text files and tags for every fixture, answers and feedback for Multiple Choice and Ordering, Matching subquestions, and Essay grader information.
 
 See the [qualification results](evidence/2026-12-01.md) for the observed legacy course-restore failure and the site-level recovery outcome.

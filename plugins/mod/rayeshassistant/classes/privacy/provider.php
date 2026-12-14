@@ -13,6 +13,7 @@ use core_privacy\local\request\contextlist;
 use core_privacy\local\request\transform;
 use core_privacy\local\request\userlist;
 use core_privacy\local\request\writer;
+use mod_rayeshassistant\answer_output;
 use mod_rayeshassistant\conversation_history;
 
 /** Exports and deletes private conversations in their native activity contexts. */
@@ -149,8 +150,12 @@ final class provider implements
                 return [];
             }
             $saved = json_decode($turn->answerjson, true, flags: JSON_THROW_ON_ERROR);
-            return is_array($saved) ? array_intersect_key($saved,
-                array_flip(['answer', 'general', 'clarification'])) : [];
+            $response = is_array($saved) ? array_intersect_key($saved, array_flip(['answer', 'general'])) : [];
+            $clarification = answer_output::clarification_text($saved['clarification'] ?? null);
+            if ($clarification !== '') {
+                $response['clarification'] = $clarification;
+            }
+            return $response;
         } catch (\moodle_exception | \JsonException) {
             return [];
         } finally {

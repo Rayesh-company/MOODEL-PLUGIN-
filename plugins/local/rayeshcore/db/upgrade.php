@@ -223,5 +223,11 @@ function xmldb_local_rayeshcore_upgrade($oldversion): bool {
         upgrade_plugin_savepoint(true, 2026120116, 'local', 'rayeshcore');
     }
 
+    if ($oldversion < 2026121000) {
+        // Remove vectors written under the old model-dependent cache keys.
+        \cache::make('local_rayeshcore', 'avalaivectors')->purge();
+        upgrade_plugin_savepoint(true, 2026121000, 'local', 'rayeshcore');
+    }
+
     return true;
 }

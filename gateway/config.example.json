@@ -1,0 +1,9 @@
+{
+  "moodleUrl": "https://moodle.example.org",
+  "moodleUpstream": "http://127.0.0.1:8080",
+  "legacyCourseId": 2,
+  "courses": [
+    { "id": 2, "frontend": "http://127.0.0.1:18502", "api": "http://127.0.0.1:15055", "apiPasswordEnv": "MOODLE_PLUS_COURSE_2_API_PASSWORD" },
+    { "id": 3, "frontend": "http://127.0.0.1:18503", "api": "http://127.0.0.1:15056", "apiPasswordEnv": "MOODLE_PLUS_COURSE_3_API_PASSWORD" }
+  ]
+}

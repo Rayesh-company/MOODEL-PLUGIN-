@@ -12,16 +12,20 @@ import subprocess
 import threading
 import time
 import wave
+from contextlib import closing, ExitStack
 from functools import cache
+from itertools import chain
 
 from filelock import FileLock, Timeout
 import pymupdf
+import pypdfium2
 import requests
 
 MODEL = "gemini-3.8-flash"
 URL = f"https://api.avalai.ir/v1beta/models/{MODEL}:generateContent"
 RETIRED = "47a812f770f2b1b745f092fd6b707fddb0352251caa3a0d498ed1598317037db"
 VERSION = 1
+PDF_PROFILE = "pdfium-v1"
 VISUAL_VERSION = 1
 RETRY_DELAYS = (5, 15)
 CLIP_BYTES = 60 * 32000
@@ -108,7 +112,9 @@ def read_json(path):
 
 def request_identity(directory):
     request = read_json(directory / "request.json")
-    location = re.fullmatch(r"([1-9][0-9]*)-([1-9][0-9]*)", directory.name)
+    versioned = directory.name == PDF_PROFILE
+    source_directory = directory.parent if versioned else directory
+    location = re.fullmatch(r"([1-9][0-9]*)-([1-9][0-9]*)", source_directory.name)
     if not isinstance(request, dict) or not location:
         raise PreparationError("request_invalid")
     courseid, sourceid = map(int, location.groups())
@@ -124,6 +130,12 @@ def request_identity(directory):
         raise PreparationError("request_invalid")
     identity = dict(version=VERSION, courseid=courseid, sourceid=sourceid, kind=kind,
                     contenthash=digest, fingerprint=fingerprint)
+    if versioned:
+        if kind != "pdf" or request.get("extractorProfile") != PDF_PROFILE or request.get("version") != VERSION:
+            raise PreparationError("request_invalid")
+        identity["extractorProfile"] = PDF_PROFILE
+    elif "extractorProfile" in request:
+        raise PreparationError("request_invalid")
     if "visualExtraction" in request:
         if kind != "media" or request["visualExtraction"] is not True:
             raise PreparationError("request_invalid")
@@ -131,11 +143,12 @@ def request_identity(directory):
     return identity
 
 
-def checkpoint(directory, name, identity, position, produce):
+def checkpoint(directory, name, identity, position, produce, *, accept_cached=None):
     path = directory / "checkpoints" / f"{name}.json"
     expected = {"identity": identity, "model": MODEL, "position": position}
     saved = read_json(path)
-    if isinstance(saved, dict) and "value" in saved and all(saved.get(key) == value for key, value in expected.items()):
+    if (isinstance(saved, dict) and "value" in saved and all(saved.get(key) == value for key, value in expected.items())
+            and (accept_cached is None or accept_cached(saved["value"]))):
         return saved["value"]
     value = produce()
     path.parent.mkdir(exist_ok=True)
@@ -202,7 +215,7 @@ def transcribe(source, key, directory, identity, allow_silent=False):
     return dict(segments=entries, durationMs=offset)
 
 
-def extract_page(page, key):
+def extract_page(page, key, open_logical_document=None):
     text = page.get_text(sort=True).strip()
     region = page.rect if needs_full_page_ocr(page, text) else pymupdf.Rect()
     if text:
@@ -211,7 +224,14 @@ def extract_page(page, key):
             if min(bounds.width, bounds.height) >= 32 and bounds.get_area() >= 0.05 * page.rect.get_area():
                 region |= bounds
     if region.is_empty:
+        if open_logical_document is not None and re.search(r"[\u0600-\u06ff]", text):
+            with closing(open_logical_document()[page.number]) as logical_page, closing(logical_page.get_textpage()) as layer:
+                text = layer.get_text_bounded().replace("\r\n", "\n").strip()
         return {"text": text, "method": "text"}
+    return ocr_page_region(page, key, region, text)
+
+
+def ocr_page_region(page, key, region, native_text):
     scale = min(2, 2200 / max(region.width, region.height))
     image = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=region, alpha=False).tobytes("png")
     scanned = generate(key, "image/png", image,
@@ -219,11 +239,11 @@ def extract_page(page, key):
         'Return JSON {"text":"..."} with an empty string when there is no readable text.').get("text")
     if not isinstance(scanned, str):
         raise PreparationError("provider_invalid_result", retryable=True)
-    if not text:
+    if not native_text:
         return {"text": scanned.strip(), "method": "ocr"}
-    native_lines = {" ".join(line.split()) for line in text.splitlines()}
+    native_lines = {" ".join(line.split()) for line in native_text.splitlines()}
     extra = "\n".join(line for line in scanned.splitlines() if " ".join(line.split()) not in native_lines).strip()
-    return {"text": text + ("\n\n" + extra if extra else ""), "method": "mixed"}
+    return {"text": native_text + ("\n\n" + extra if extra else ""), "method": "mixed"}
 
 
 def needs_full_page_ocr(page, text):
@@ -235,15 +255,27 @@ def needs_full_page_ocr(page, text):
 def extract_document(source, key, directory, identity):
     try:
         pages = []
-        with pymupdf.open(source) as document:
+        with ExitStack() as stack:
+            document = stack.enter_context(pymupdf.open(source))
+
+            @cache
+            def open_logical_document():
+                return stack.enter_context(pypdfium2.PdfDocument(source))
+
+            logical_document = open_logical_document if identity.get("extractorProfile") == PDF_PROFILE else None
             for number, page in enumerate(document, start=1):
-                prepared = checkpoint(directory, f"page-{number}", identity, number, lambda: extract_page(page, key))
+                prepared = checkpoint(directory, f"page-{number}", identity, number,
+                                      lambda: extract_page(page, key, logical_document))
                 if prepared.get('method') == 'text' and needs_full_page_ocr(page, prepared['text']):
-                    prepared = checkpoint(directory, f"page-{number}-full-ocr", identity, [number, 2],
-                                          lambda: extract_page(page, key))
+                    # Preserve the legacy native/OCR merge. The PDFium fallback uses full-page OCR in place of sparse text.
+                    prepared = checkpoint(
+                        directory, f"page-{number}-full-ocr", identity, [number, 2],
+                        lambda: ocr_page_region(page, key, page.rect, prepared['text'] if logical_document is None else ''),
+                        accept_cached=lambda saved: isinstance(saved, dict) and saved.get('method') in ('ocr', 'mixed'),
+                    )
                 pages.append({"page": number, **prepared})
                 write_json(directory / "progress.json", int(number * 99 / len(document)))
-    except pymupdf.FileDataError as exc:
+    except (pymupdf.FileDataError, pypdfium2.PdfiumError) as exc:
         raise PreparationError("document_unreadable") from exc
     readable = [page["page"] for page in pages if page["text"].strip()]
     if not readable:
@@ -475,7 +507,8 @@ def main():
             time.sleep(15)
     threading.Thread(target=heartbeat, daemon=True).start()
     while True:
-        for request in spool.glob("*/request.json"):
+        requests_to_process = chain(spool.glob("*/request.json"), spool.glob(f"*/{PDF_PROFILE}/request.json"))
+        for request in requests_to_process:
             directory = request.parent
             try:
                 with FileLock(str(directory / "worker.lock"), timeout=0):

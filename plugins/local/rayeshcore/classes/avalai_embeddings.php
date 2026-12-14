@@ -5,33 +5,62 @@ namespace local_rayeshcore;
 final class avalai_embeddings {
     private const MODEL = 'models/gemini-embedding-001';
     private const DIMENSIONS = 256;
+    // Increment when the provider changes the meaning of vectors under the same model name and dimensions.
+    private const SPACE_REVISION = 1;
 
     private static function key(int $courseid, array $identity): string {
-        return hash('sha256', implode('/', [self::MODEL, self::DIMENSIONS, $courseid, $identity['publicationId'],
+        return hash('sha256', implode('/', [$courseid, $identity['publicationId'],
             $identity['artifactRevisionId'], $identity['sourceRevisionId'], $identity['fingerprint']]));
+    }
+
+    private static function cached_vectors(\cache $cache, string $key, array $space): ?array {
+        $entry = $cache->get($key);
+        if (($entry['space'] ?? null) !== $space || !is_array($entry['vectors'] ?? null)) {
+            return null;
+        }
+        return $entry['vectors'];
     }
 
     public static function forget(int $courseid, array $identity): void {
         \cache::make('local_rayeshcore', 'avalaivectors')->delete(self::key($courseid, $identity));
     }
 
-    public static function document(int $courseid, array $snapshot): array {
+    public static function document(int $courseid, array $snapshot, ?callable $beforedispatch = null): array {
         $key = self::key($courseid, $snapshot);
         $cache = \cache::make('local_rayeshcore', 'avalaivectors');
-        $vectors = $cache->get($key);
-        if ($vectors === false) {
-            $vectors = self::vectors(array_column($snapshot['segments'], 'text'), 'RETRIEVAL_DOCUMENT');
-            $cache->set($key, $vectors);
+        $space = [self::MODEL, self::DIMENSIONS, self::SPACE_REVISION];
+        $vectors = self::cached_vectors($cache, $key, $space);
+        if ($vectors !== null) {
+            return $vectors;
         }
-        return $vectors;
+        $lock = null;
+        if ($beforedispatch !== null) {
+            // Search reauthorizes source access inside the fill. Indexing already holds the source lock,
+            // so it does not wait on a search fill that may need that lock.
+            $lock = \core\lock\lock_config::get_lock_factory('local_rayeshcore_embedding_fill')->get_lock($key, 10);
+            if (!$lock) {
+                throw new \moodle_exception('processingunavailable', 'local_rayeshcore');
+            }
+        }
+        try {
+            // Another request may have finished the build while this request waited for the lock.
+            $vectors = self::cached_vectors($cache, $key, $space);
+            if ($vectors === null) {
+                $vectors = self::vectors(array_column($snapshot['segments'], 'text'), 'RETRIEVAL_DOCUMENT', $beforedispatch);
+                $cache->set($key, ['space' => $space, 'vectors' => $vectors]);
+            }
+            return $vectors;
+        } finally {
+            $lock?->release();
+        }
     }
 
-    public static function vectors(array $texts, string $task): array {
+    public static function vectors(array $texts, string $task, ?callable $beforedispatch = null): array {
         $vectors = [];
         foreach (array_chunk($texts, 16) as $batch) {
             $requests = array_map(static fn($text) => ['model' => self::MODEL, 'taskType' => $task,
                 'outputDimensionality' => self::DIMENSIONS, 'content' => ['parts' => [['text' => $text]]]], $batch);
-            $result = \local_aiquizgen\ai_service::embed_batch($requests);
+            $result = \local_aiquizgen\ai_service::embed_batch($requests, $beforedispatch);
             if (count($result) !== count($batch)) {
                 throw new \moodle_exception('processingunavailable', 'local_rayeshcore');
             }

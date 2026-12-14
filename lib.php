@@ -19,12 +19,13 @@ function local_aiquizgen_extend_settings_navigation(settings_navigation $setting
         return;
     }
 
-    if ($context->contextlevel == CONTEXT_COURSE && $context->instanceid != SITEID) {
+    if ($context->contextlevel == CONTEXT_COURSE && $context->instanceid != SITEID
+            && !\local_aiquizgen\moodle_plus_access::is_enabled_for($context->instanceid)) {
         if (has_capability('local/aiquizgen:generate', $context)) {
             if ($courseadmin = $settingsnav->find('courseadmin', navigation_node::TYPE_COURSE)) {
                 $url = new moodle_url('/local/aiquizgen/view.php', ['id' => $context->instanceid]);
                 $node = navigation_node::create(
-                    get_string('pluginname', 'local_aiquizgen'),
+                    get_string('legacyquizgenerator', 'local_aiquizgen'),
                     $url,
                     navigation_node::NODETYPE_LEAF,
                     'local_aiquizgen',

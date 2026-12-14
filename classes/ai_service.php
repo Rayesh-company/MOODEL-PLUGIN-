@@ -16,6 +16,8 @@ defined('MOODLE_INTERNAL') || die();
  * Service to interface with Moodle core AI manager (\core_ai\manager).
  */
 class ai_service {
+    /** Digest of the retired bundled AvalAI credential. */
+    public const RETIRED_AVALAI_KEY_HASH = '47a812f770f2b1b745f092fd6b707fddb0352251caa3a0d498ed1598317037db';
 
     /** @var int Maximum size in bytes of a provider request or response. */
     private const MAX_PROVIDER_BYTES = 4194304;
@@ -183,19 +185,19 @@ PROMPT;
         return $key !== '' && !hash_equals(self::RETIRED_AVALAI_KEY_SHA256, hash('sha256', $key));
     }
 
-    public static function embed_batch(array $requests): array {
+    public static function embed_batch(array $requests, ?callable $beforedispatch = null): array {
         if (!self::avalai_configured()) {
             throw new \moodle_exception('ai_route_unconfigured', 'local_aiquizgen');
         }
         [$result] = self::request_provider('https://api.avalai.ir/v1beta/models',
             '/gemini-embedding-001:batchEmbedContents', (string) get_config('local_aiquizgen', 'avalai_api_key'),
-            ['requests' => $requests], 'avalai_api_error');
+            ['requests' => $requests], 'avalai_api_error', beforedispatch: $beforedispatch);
         return $result['embeddings'] ?? [];
     }
 
     /** Generate a bounded teaching response using only the supplied approved passages. */
     public static function answer_chat(string $question, string $mode, array $citations,
-            bool $teaching = false): string|array|null {
+            bool $teaching = false, ?callable $beforedispatch = null): string|array|null {
         $deadline = hrtime(true) + self::PROVIDER_TIMEOUT * 1000000000;
         if (!self::avalai_configured()) {
             throw new \moodle_exception('ai_route_unconfigured', 'local_aiquizgen');
@@ -217,8 +219,10 @@ PROMPT;
                 . 'When the course evidence lacks a definition or explanation, provide a useful accurate explanation '
                 . 'from general subject knowledge in general. Never put course citation markers in general. '
                 . 'The application labels general as general knowledge. Never pretend that general knowledge is in the course. '
-                . 'For an ambiguous short topic, give a useful brief orientation when possible and ask a focused question '
-                . 'in clarification. If no course-supported answer is possible, set supported=false and answer="". '
+                . 'If a detail is missing, choose exactly one clarification code: '
+                . implode(', ', assistant_clarification::OPTIONS) . '. The application supplies the question for that code. '
+                . 'Use clarification="" when no follow-up is needed. Put any general orientation in general. '
+                . 'If no course-supported answer is possible, set supported=false and answer="". '
                 . 'Use empty strings for unused fields. Explain definitions and reasoning clearly, including a short example '
                 . 'where appropriate. Do not invent facts when uncertain. '
                 . ($mode === 'practice' ? 'Guide with hints and a practice question.' : 'Teach the concept directly.');
@@ -237,7 +241,7 @@ PROMPT;
                 'reasoning_effort' => 'low',
                 'max_completion_tokens' => 2048,
                 'response_format' => ['type' => 'json_object'],
-            ], 'avalai_api_error', $deadline);
+            ], 'avalai_api_error', $deadline, $beforedispatch);
         $choice = $result['choices'][0] ?? [];
         $raw = $choice['message']['content'] ?? null;
         $output = is_string($raw) ? json_decode($raw, true) : null;
@@ -247,9 +251,10 @@ PROMPT;
                 || ($output['supported'] && trim($output['answer']) === '')) {
             throw new \moodle_exception('json_parse_error', 'local_aiquizgen', '', $requestid);
         }
-        preg_match_all('/\[([0-9]+)\]/u', $output['answer'], $references);
+        // Detect decimal markers in any script. Valid references use the exact ASCII indices sent to the model.
+        preg_match_all('/\[(\p{Nd}+)\]/u', $output['answer'], $references);
         if ($output['supported'] && (!$references[1] || array_filter($references[1],
-                static fn($id) => (int) $id < 1 || (int) $id > count($citations)))) {
+                static fn($id) => !ctype_digit($id) || (int) $id < 1 || (int) $id > count($citations)))) {
             throw new \moodle_exception('json_parse_error', 'local_aiquizgen', '', $requestid);
         }
         if (!$teaching) {
@@ -258,19 +263,20 @@ PROMPT;
         foreach (['general', 'clarification'] as $field) {
             if (!is_string($output[$field] ?? null) || strlen($output[$field]) > 16000
                     || !mb_check_encoding($output[$field], 'UTF-8')
-                    || preg_match('/\[[0-9]+\]/u', $output[$field])) {
+                    || preg_match('/\[\p{Nd}+\]/u', $output[$field])) {
                 throw new \moodle_exception('json_parse_error', 'local_aiquizgen', '', $requestid);
             }
         }
         if ($output['supported']) {
-            self::verify_course_answer($output['answer'], $citations, $deadline);
+            self::verify_course_answer($output['answer'], $citations, $deadline, $beforedispatch);
         }
         return ['answer' => $output['supported'] ? trim($output['answer']) : '',
-            'general' => trim($output['general']), 'clarification' => trim($output['clarification'])];
+            'general' => trim($output['general']), 'clarification' => assistant_clarification::normalize($output['clarification'])];
     }
 
     /** A separate verifier assesses every substantive claim against only its cited course passages. */
-    private static function verify_course_answer(string $answer, array $citations, int|float $deadline): void {
+    private static function verify_course_answer(string $answer, array $citations, int|float $deadline,
+            ?callable $beforedispatch): void {
         $blocks = preg_split('/\n\s*\n/u', trim($answer), -1, PREG_SPLIT_NO_EMPTY);
         $items = [];
         foreach ($blocks as $index => $block) {
@@ -296,7 +302,7 @@ PROMPT;
                 ],
                 'reasoning_effort' => 'low', 'max_completion_tokens' => 1024,
                 'response_format' => ['type' => 'json_object'],
-            ], 'avalai_api_error', $deadline);
+            ], 'avalai_api_error', $deadline, $beforedispatch);
         $choice = $result['choices'][0] ?? [];
         $raw = $choice['message']['content'] ?? null;
         $decoded = is_string($raw) ? json_decode($raw, true) : null;
@@ -396,10 +402,12 @@ PROMPT;
      * @param string $apikey Configured bearer credential.
      * @param array $payload JSON payload.
      * @param string $errorcode Localized connection error.
+     * @param int|float|null $deadline Monotonic deadline in nanoseconds.
+     * @param callable|null $beforedispatch Throws when authorization has changed.
      * @return array{array, string} Decoded response and request identifier.
      */
     private static function request_provider(string $endpoint, string $path, string $apikey, array $payload, string $errorcode,
-            int|float|null $deadline = null): array {
+            int|float|null $deadline = null, ?callable $beforedispatch = null): array {
         $endpoint = trim($endpoint);
         $apikey = trim($apikey);
         $parts = parse_url($endpoint);
@@ -419,6 +427,9 @@ PROMPT;
 
         $requestid = bin2hex(random_bytes(16));
         $deadline ??= hrtime(true) + self::PROVIDER_TIMEOUT * 1000000000;
+        if ($beforedispatch !== null) {
+            $beforedispatch();
+        }
         $remaining = ($deadline - hrtime(true)) / 1000000000;
         if ($remaining <= 0) {
             throw new \moodle_exception($errorcode, 'local_aiquizgen', '', $requestid);

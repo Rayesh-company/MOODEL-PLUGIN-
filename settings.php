@@ -8,6 +8,12 @@
 
 defined('MOODLE_INTERNAL') || die();
 
+if (is_siteadmin() && !\core\session\manager::is_loggedinas()) {
+    $ADMIN->add('localplugins', new admin_externalpage('local_aiquizgen_operations',
+        get_string('operations_site', 'local_aiquizgen'),
+        new moodle_url('/local/aiquizgen/operations.php', ['scope' => 'site']), 'moodle/site:config'));
+}
+
 if ($hassiteconfig) {
     $settings = new admin_settingpage('local_aiquizgen', get_string('pluginname', 'local_aiquizgen'));
 
@@ -23,6 +29,28 @@ if ($hassiteconfig) {
         get_string('enablecoursetab_desc', 'local_aiquizgen'),
         1
     ));
+
+    if (is_siteadmin()) {
+        $settings->add(new admin_setting_configtext(
+            'local_aiquizgen/moodlepluscourseid',
+            get_string('moodlepluscourseid', 'local_aiquizgen'),
+            get_string('moodlepluscourseid_desc', 'local_aiquizgen'),
+            '0',
+            PARAM_RAW_TRIMMED
+        ));
+        $links = [];
+        foreach (\local_aiquizgen\moodle_plus_access::configured_course_ids() as $courseid) {
+            $url = new moodle_url("/moodle-plus/courses/{$courseid}/settings/models");
+            $links[] = html_writer::link($url, get_string('moodleplusmanagecourse', 'local_aiquizgen', $courseid));
+        }
+        if ($links) {
+            $settings->add(new admin_setting_description(
+                'local_aiquizgen/moodleplusmanagement',
+                get_string('moodleplusmanagement', 'local_aiquizgen'),
+                html_writer::alist($links)
+            ));
+        }
+    }
 
     $settings->add(new admin_setting_configtext(
         'local_aiquizgen/maxquestions',

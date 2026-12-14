@@ -1,0 +1,90 @@
+.mp-dialogue {max-width: 51rem; margin: auto; text-align: start; overflow-wrap: anywhere; line-height: 1.9;}
+.mp-toolbar, .mp-threads {display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .75rem;}
+.mp-toolbar {justify-content: space-between;}
+.mp-welcome {font-size: 1.18rem; font-weight: 600; margin-bottom: .4rem;}
+.mp-turn {margin: 1.2rem 0; scroll-margin-top: 6rem;}
+.mp-question, .mp-answer {white-space: pre-wrap; padding: .8rem 1rem; border-radius: 1rem; text-align: start;}
+.mp-question {color: #103f77; background: #e8f2ff; width: fit-content; max-width: 90%; margin-inline-start: auto;}
+.mp-answer {margin: .5rem 0; border: 1px solid #d5e0eb;}
+.mp-ref {font-size: .94rem; padding: .35rem .7rem; margin-top: .4rem; border-inline-start: 3px solid #12827a;}
+.mp-ref summary {cursor: pointer; color: #07695e; font-weight: 600;}
+.mp-citation-link {color: #07695e; text-decoration: underline; text-underline-offset: .15em;}
+.mp-citation-actions {display: flex; flex-wrap: wrap; align-items: center; gap: .75rem;}
+.mp-citation-page .mp-ref blockquote {border: 0; padding: 0;}
+.mp-ref blockquote {margin: .6rem 0; font-size: .95rem; text-align: start;}
+.mp-compose {padding: 1rem; border-radius: .75rem; background: var(--bs-body-bg, white);}
+.mp-compose label {font-weight: 600;}
+.mp-feedback {margin-block-start: .65rem; font-size: .9rem;}
+.mp-feedback summary {cursor: pointer; color: #295277; width: fit-content;}
+.mp-feedback form {max-width: 34rem;}
+.mp-feedback-actions {display: flex; flex-wrap: wrap; gap: .45rem; margin-block-start: .5rem;}
+.mp-answer-feedback {white-space: pre-wrap; overflow-wrap: anywhere;}
+
+/* Course assistant. Keep the Moodle theme's primary controls and text direction. */
+.mp-dialogue .mp-toolbar {gap: .75rem; margin-bottom: .35rem;}
+.mp-dialogue .mp-welcome {margin: 0; font-size: 1.28rem; line-height: 1.6;}
+.mp-toolbar .btn, .mp-threads .btn {border-radius: 2rem; padding-inline: .85rem;}
+.mp-dialogue summary {cursor: pointer; font-size: .9rem; color: #355976;}
+.mp-recents, .mp-privacy {display: inline-block; vertical-align: top; margin-inline-end: 1.25rem;}
+.mp-recents[open], .mp-privacy[open] {display: block; margin-inline-end: 0;}
+.mp-privacy[open] {padding: .75rem 1rem; border-inline-start: 3px solid #94b9df;}
+.mp-privacy p, .mp-threads {margin-block: .5rem;}
+.mp-starters {margin-block: 1.45rem 1rem; padding-top: 1.15rem; border-top: 1px solid #dae3ef;}
+.mp-starters h3 {font-weight: 600; margin-bottom: .25rem;}
+.mp-options {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem;}
+.mp-option {
+    display: flex; align-items: center; gap: .75rem; text-align: start; font-size: .96rem;
+    color: #1d4164; background: #f8fbff; border: 1px solid #d5e3f2; border-radius: .9rem;
+    padding: .7rem .9rem; line-height: 1.65; overflow-wrap: anywhere;
+}
+.mp-option .fa {
+    display: grid; place-items: center; flex: none; width: 2rem; height: 2rem;
+    color: #1264ac; background: #e4f0ff; border-radius: .65rem;
+}
+.mp-option:nth-child(2) .fa {background: #def4f0; color: #126e65;}
+.mp-option:nth-child(3) .fa {background: #fff0d6; color: #955609;}
+.mp-option:nth-child(4) .fa {background: #ede8fd; color: #6045a5;}
+.mp-option:hover, .mp-option:focus-visible {border-color: #347bc0; background: #edf6ff;}
+.mp-dialogue .mp-compose {
+    margin-top: 1.25rem; border: 1px solid #b8cbdd; border-radius: 1.15rem;
+    box-shadow: 0 4px 16px rgba(27,65,112,.06); padding: .9rem 1rem;
+}
+.mp-compose:focus-within {border-color: #166cbb; box-shadow: 0 0 0 3px rgba(20,103,182,.13);}
+.mp-compose #ask-course {
+    border: 0; padding: .25rem; background: transparent; line-height: 1.85; box-shadow: none;
+    outline: none; resize: vertical; min-height: 4.5rem; color: inherit;
+}
+.mp-compose #ask-course:placeholder-shown {direction: inherit; text-align: start;}
+.mp-sendbar {display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-top: .5rem;}
+.mp-count {color: #566a7e; font-size: .8rem;}
+.mp-sendbar .btn {border-radius: 2rem; padding: .45rem 1.1rem; font-size: .95rem;}
+.mp-sendbar .fa {margin-inline-end: .5rem;}
+.mp-progress {font-size: .92rem; color: #19588c;}
+.mp-compose[aria-busy] textarea, .mp-compose[aria-busy] .mp-count, .mp-compose[aria-busy] .btn {display: none;}
+.mp-compose[aria-busy] .mp-sendbar {margin: 0;}
+.mp-compose[aria-busy] .mp-progress::before {
+    content: ''; display: inline-block; width: 1rem; height: 1rem; vertical-align: middle;
+    margin-inline-end: .6rem; border: 2px solid #bdd5ee; border-top-color: #1264ac;
+    border-radius: 50%; animation: mp-wait 1s linear infinite;
+}
+@keyframes mp-wait {to {transform: rotate(360deg);}}
+@media (prefers-reduced-motion: reduce) {.mp-compose[aria-busy] .mp-progress::before {animation: none;}}
+.mp-disclosure {font-size: .8rem; margin: .7rem .25rem;}
+.mp-pending {margin-top: 1rem;}
+.mp-dialogue .mp-question {border-end-end-radius: .25rem;}
+.mp-dialogue .mp-answer {border: none; padding: 1rem .25rem .4rem; line-height: 2;}
+.mp-sources {margin: .5rem 0; padding: .5rem .85rem; border-radius: .7rem; background: #f0f7f8;}
+.mp-sources summary {color: #115c59; font-weight: 600;}
+.mp-sources .mp-ref {display: flex; align-items: baseline; flex-wrap: wrap; gap: .4rem; border: 0; padding: .2rem;}
+.mp-source-index {color: #32576b; font-size: .8rem;}
+.mp-partial {font-size: .78rem; color: #85500a; font-weight: 400; margin-inline-start: .55rem;}
+.mp-dialogue .mp-turn + .mp-turn {border-top: 1px solid #dce5ef; padding-top: 1.25rem;}
+@media (max-width: 560px) {
+    .mp-sendbar {flex-direction: row-reverse;}
+    .mp-count {margin-inline-start: 3rem;}
+    .mp-disclosure {padding-inline: .5rem;}
+    .mp-option {flex-direction: column; align-items: flex-start; gap: .4rem; font-size: .85rem; padding: .65rem;}
+    .mp-dialogue .mp-welcome {font-size: 1.1rem;}
+    .mp-dialogue .mp-compose {padding: .7rem;}
+    .mp-partial {display: block; margin-inline-start: 0;}
+}

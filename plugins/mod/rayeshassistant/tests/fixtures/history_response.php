@@ -73,6 +73,9 @@ namespace local_rayeshcore {
     }
 }
 namespace {
+    $clarification = '/classes/assistant_clarification.php';
+    $checkout = dirname(__DIR__, 5) . $clarification;
+    require is_file($checkout) ? $checkout : dirname(__DIR__, 4) . '/local/aiquizgen' . $clarification;
     require __DIR__ . '/../../classes/conversation_history.php';
     $DB = new history_database();
     $USER = (object) ['id' => 2];
@@ -87,11 +90,13 @@ namespace {
     check($history[0]['response']['general'] === $response['general'], 'Supplement was lost on replay.');
     check(!str_contains($DB->rows[1]->citationsjson, 'Private source passage'), 'Raw source duplicated in anchor storage.');
 
-    $clarify = ['status' => 'clarify', 'mode' => 'explain', 'citations' => [$anchor],
-        'clarification' => 'Which property do you mean?'];
+    $clarify = ['status' => 'clarify', 'mode' => 'explain', 'citations' => [$anchor], 'clarification' => 'comparison'];
     \mod_rayeshassistant\conversation_history::remember(12, 'System', $clarify);
     check(\mod_rayeshassistant\conversation_history::read(12)[1]['response']['clarification'] === $clarify['clarification'],
-        'Clarification was lost on replay.');
+        'The clarification option was lost on replay.');
+    $DB->rows[2]->answerjson = json_encode(['clarification' => 'Legacy free-form clarification.'], JSON_THROW_ON_ERROR);
+    check(\mod_rayeshassistant\conversation_history::read(12)[1]['response']['clarification'] === 'details',
+        'Replay used free-form clarification from older history.');
     \local_rayeshcore\course_knowledge::$available = false;
     foreach (\mod_rayeshassistant\conversation_history::read(12) as $turn) {
         check($turn['response'] === \mod_rayeshassistant\answer::outcome('historyrestricted', 'explain'),

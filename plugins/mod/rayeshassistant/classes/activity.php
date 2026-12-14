@@ -13,7 +13,7 @@ use stdClass;
 
 /** Configuration and Moodle access for one native Assistant activity. */
 final class activity {
-    public const MAX_PUBLICATIONS = 32;
+    public const MAX_PUBLICATIONS = course_knowledge::MAX_PUBLICATIONS;
 
     /** @return string[] Locally available teaching modes. */
     public static function modes(): array {
@@ -113,15 +113,15 @@ final class activity {
             throw new moodle_exception('invalidsources', 'mod_rayeshassistant');
         }
         $sourceids = [];
-        if ($selected) {
-            $eligible = course_knowledge::configuration_options($courseid);
-            foreach ($selected as $value) {
-                if ((!is_int($value) && (!is_string($value) || !preg_match('/\A[1-9][0-9]{0,15}\z/', $value)))
-                        || $value <= 0 || !isset($eligible[(int) $value]) || isset($sourceids[(int) $value])) {
-                    throw new moodle_exception('invalidsources', 'mod_rayeshassistant');
-                }
-                $sourceids[(int) $value] = (int) $value;
+        foreach ($selected as $value) {
+            if ((!is_int($value) && (!is_string($value) || !preg_match('/\A[1-9][0-9]{0,15}\z/', $value)))
+                    || $value <= 0 || isset($sourceids[(int) $value])) {
+                throw new moodle_exception('invalidsources', 'mod_rayeshassistant');
             }
+            $sourceids[(int) $value] = (int) $value;
+        }
+        if ($sourceids && count(course_knowledge::configuration_options($courseid, array_values($sourceids))) !== count($sourceids)) {
+            throw new moodle_exception('invalidsources', 'mod_rayeshassistant');
         }
         return ['name' => trim($title), 'mode' => $mode, 'retentiondays' => (int) $retention, 'sourceids' => array_values($sourceids)];
     }

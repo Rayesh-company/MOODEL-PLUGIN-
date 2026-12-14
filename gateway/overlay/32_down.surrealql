@@ -1,0 +1,3 @@
+DELETE transformation:moodle_mind_map WHERE name = "Mind Map" AND title = "Mind Map"
+AND prompt = "Build a compact study map of the supplied material. Order branches by how the topic is taught. Distinguish rules from exceptions, retain the final correction in a lecture and preserve units. Use concise meaningful labels. Avoid duplicating ideas or making up missing details."
+AND apply_default = false AND model_id IS NONE AND quiz_profile IS NONE;

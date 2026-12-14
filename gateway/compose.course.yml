@@ -1,0 +1,53 @@
+services:
+  surrealdb:
+    image: surrealdb/surrealdb@sha256:e5d7387e3727bbe2f7cd6d869e48cd34777272258572ead37c9656b25f745723
+    command: ["start", "--log", "info", "--user", "course", "--pass", "${SURREAL_PASSWORD:?Set a course database password}", "rocksdb:/mydata/notebook.db"]
+    user: root
+    volumes:
+      - records:/mydata
+    networks:
+      - datastore
+    healthcheck:
+      test: ["CMD", "/surreal", "is-ready", "--endpoint", "http://127.0.0.1:8000"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  open-notebook:
+    build:
+      context: ${OPEN_NOTEBOOK_BUILD_CONTEXT:?Set the prepared Open Notebook directory}
+      target: runtime
+      args:
+        MOODLE_PLUS_PREFIX: ${MOODLE_PLUS_PREFIX:?Set the course workspace path}
+    environment:
+      CORS_ORIGINS: ${MOODLE_PLUS_ORIGIN:?Set the public Moodle origin}
+      OPEN_NOTEBOOK_PASSWORD: ${OPEN_NOTEBOOK_PASSWORD:?Set the course API password}
+      OPEN_NOTEBOOK_ENCRYPTION_KEY: ${OPEN_NOTEBOOK_ENCRYPTION_KEY:?Set the course encryption key}
+      OPEN_NOTEBOOK_WORKER_MAX_TASKS: ${OPEN_NOTEBOOK_WORKER_MAX_TASKS:-1}
+      SURREAL_URL: ws://surrealdb:8000/rpc
+      SURREAL_USER: course
+      SURREAL_PASSWORD: ${SURREAL_PASSWORD:?Set a course database password}
+      SURREAL_NAMESPACE: open_notebook
+      SURREAL_DATABASE: open_notebook
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:?Set a course frontend port}:8502"
+      - "127.0.0.1:${API_PORT:?Set a course API port}:5055"
+    volumes:
+      - files:/app/data
+    networks:
+      - datastore
+      - egress
+    depends_on:
+      surrealdb:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  records:
+  files:
+
+networks:
+  datastore:
+    internal: true
+  egress:

@@ -4,8 +4,9 @@
 
 namespace mod_rayeshassistant;
 
-use local_rayeshcore\course_knowledge;
 use core\lock\lock_config;
+use local_aiquizgen\assistant_clarification;
+use local_rayeshcore\course_knowledge;
 use stdClass;
 
 /** Keeps one private, expiring conversation per learner and native Assistant activity. */
@@ -53,12 +54,15 @@ final class conversation_history {
             $keys = array_flip(['publicationId', 'artifactRevisionId', 'sourceRevisionId', 'fingerprint', 'startMs', 'endMs',
                 'page', 'paragraph', 'language']);
             $anchors = array_map(static fn(array $citation): array => array_intersect_key($citation, $keys), $response['citations']);
+            $saved = array_intersect_key($response, array_flip(['answer', 'general', 'clarification']));
+            if (isset($saved['clarification'])) {
+                $saved['clarification'] = assistant_clarification::normalize($saved['clarification']);
+            }
             $DB->insert_record(self::TABLE, (object) [
                 'assistantid' => $instance->id, 'userid' => $USER->id, 'question' => trim($question),
                 'status' => $response['status'], 'mode' => $response['mode'],
                 'citationsjson' => json_encode($anchors, JSON_THROW_ON_ERROR),
-                'answerjson' => json_encode(array_intersect_key($response,
-                    array_flip(['answer', 'general', 'clarification'])), JSON_THROW_ON_ERROR),
+                'answerjson' => json_encode($saved, JSON_THROW_ON_ERROR),
                 'timecreated' => time(),
             ]);
         });
@@ -125,10 +129,14 @@ final class conversation_history {
         } else {
             $response = ['status' => $turn->status, 'mode' => $turn->mode, 'citations' => $citations];
             $saved = json_decode($turn->answerjson ?? '{}', true);
-            foreach (['answer', 'general', 'clarification'] as $field) {
+            foreach (['answer', 'general'] as $field) {
                 if (is_string($saved[$field] ?? null) && trim($saved[$field]) !== '') {
                     $response[$field] = $saved[$field];
                 }
+            }
+            $clarification = assistant_clarification::normalize($saved['clarification'] ?? null);
+            if ($clarification !== '') {
+                $response['clarification'] = $clarification;
             }
         }
         return ['question' => $turn->question, 'timecreated' => $turn->timecreated, 'response' => $response];

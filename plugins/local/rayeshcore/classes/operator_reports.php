@@ -72,7 +72,7 @@ final class operator_reports {
      * Read Moodle-derived health even during a processing outage.
      *
      * @param int $courseid optional native course filter
-     * @return array redacted Moodle Job and Publication measures
+     * @return array redacted Moodle Job, Publication and processing erasure measures
      */
     public static function local_health(int $courseid = 0): array {
         global $DB;
@@ -84,6 +84,8 @@ final class operator_reports {
             "SELECT state, COUNT(*) AS total FROM {local_rayeshcore_jobs} $where GROUP BY state",
             $scope,
         );
+        $unresolvedjobs = $DB->count_records_select('local_rayeshcore_jobs',
+            'processingorigin IS NULL' . ($scope ? ' AND courseid = :courseid' : ''), $scope);
         $failures = $DB->get_records_sql(
             "SELECT id, courseid, backendid, state, dispatchtries
                FROM {local_rayeshcore_jobs}
@@ -107,11 +109,25 @@ final class operator_reports {
               $where GROUP BY pub.status",
             $scope,
         );
-        $erasure = $courseid > 0 ? null : [
-            'pending' => $DB->count_records_select('local_rayeshcore_erasure', 'timecompleted IS NULL'),
-            'completed' => $DB->count_records_select('local_rayeshcore_erasure', 'timecompleted >= ?', [time() - 30 * DAYSECS]),
+        $erasure = null;
+        if ($courseid <= 0) {
+            $counts = $DB->get_record_sql(
+                'SELECT COUNT(CASE WHEN timecompleted IS NULL THEN 1 END) AS pending,
+                        COUNT(CASE WHEN timecompleted IS NULL AND processingorigin IS NULL THEN 1 END) AS unresolved,
+                        COUNT(CASE WHEN timecompleted >= :since THEN 1 END) AS completed
+                   FROM {local_rayeshcore_erasure}',
+                ['since' => time() - 30 * DAYSECS],
+            );
+            $erasure = [
+                'pending' => (int) $counts->pending,
+                'unresolved' => (int) $counts->unresolved,
+                'completed' => (int) $counts->completed,
+            ];
+        }
+        return [
+            'states' => $states, 'unresolvedjobs' => $unresolvedjobs, 'failures' => $failures,
+            'publications' => $publications, 'erasure' => $erasure,
         ];
-        return ['states' => $states, 'failures' => $failures, 'publications' => $publications, 'erasure' => $erasure];
     }
 
     /**

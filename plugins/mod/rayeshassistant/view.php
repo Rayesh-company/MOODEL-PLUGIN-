@@ -39,6 +39,23 @@ if (data_submitted()) {
     }
 }
 
+$invalidquestion = get_string('invalidquestion', 'mod_rayeshassistant');
+if ($sources) {
+    $PAGE->requires->js_amd_inline(<<<'JS'
+        const question = document.getElementById('assistant-question');
+        const encoder = new TextEncoder();
+        const validate = () => {
+            // Textarea newlines are submitted as CRLF. Match the server's PHP trim().
+            const value = question.value.replace(/\n/g, '\r\n').replace(/^[\x00\t\n\v\r ]+|[\x00\t\n\v\r ]+$/g, '');
+            const valid = value.length > 0 && !value.includes('\0') &&
+                encoder.encode(value).length <= Number(question.dataset.maxBytes);
+            question.setCustomValidity(valid || question.value === '' ? '' : question.dataset.invalidQuestion);
+        };
+        question.addEventListener('input', validate);
+        validate();
+        JS);
+}
+
 echo $OUTPUT->header();
 echo html_writer::start_div('rayesh-assistant my-3');
 echo html_writer::start_tag('header', ['class' => 'pb-3 mb-4 border-bottom']);
@@ -46,7 +63,7 @@ echo $OUTPUT->heading(format_string($instance->name, true, ['context' => $contex
 echo html_writer::tag('p', s(get_string('mode_' . $instance->mode, 'mod_rayeshassistant')), ['class' => 'text-body-secondary mb-0']);
 echo html_writer::end_tag('header');
 if ($error) {
-    echo html_writer::tag('p', s(get_string('invalidquestion', 'mod_rayeshassistant')),
+    echo html_writer::tag('p', s($invalidquestion),
         ['class' => 'alert alert-danger', 'role' => 'alert', 'id' => 'assistant-error', 'tabindex' => '-1', 'autofocus' => 'autofocus']);
 }
 if ($sources) {
@@ -56,10 +73,13 @@ if ($sources) {
         echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => $name, 'value' => $value]);
     }
     echo html_writer::label(get_string('question', 'mod_rayeshassistant'), 'assistant-question', false, ['class' => 'fw-semibold']);
-    echo html_writer::tag('p', s(get_string('approvedsourceinfo', 'mod_rayeshassistant')),
+    echo html_writer::tag('p', s(get_string('approvedsourceinfo', 'mod_rayeshassistant') . ' '
+        . get_string('questionbytelimit', 'mod_rayeshassistant') . ' '
+        . get_string('followupquestionhelp', 'mod_rayeshassistant')),
         ['class' => 'small text-body-secondary mb-2', 'id' => 'assistant-question-help']);
     $attributes = ['id' => 'assistant-question', 'name' => 'question', 'dir' => 'auto', 'rows' => 3,
-        'class' => 'form-control mb-3', 'required' => 'required', 'maxlength' => answer::MAX_QUESTION_BYTES,
+        'class' => 'form-control mb-3', 'required' => 'required', 'data-max-bytes' => answer::MAX_QUESTION_BYTES,
+        'data-invalid-question' => $invalidquestion,
         'placeholder' => get_string('questionexample', 'mod_rayeshassistant'),
         'aria-describedby' => $error ? 'assistant-error assistant-question-help' : 'assistant-question-help'];
     if ($error) {
@@ -83,16 +103,16 @@ if ($sources) {
 if ($response !== null) {
     conversation_history::remember($cmid, $question, $response);
     $response = answer::release_buffered($cmid, $response);
-    echo html_writer::div(answer_output::render($response), 'card card-body p-3 p-md-4 mb-4');
+    echo html_writer::div(answer_output::render($cmid, $response), 'card card-body p-3 p-md-4 mb-4');
 }
 $history = conversation_history::read($cmid);
 if ($history) {
     echo $OUTPUT->heading(get_string('conversationhistory', 'mod_rayeshassistant'), 2);
-    foreach ($history as $turn) {
+    foreach ($history as $index => $turn) {
         echo html_writer::tag('details',
             html_writer::tag('summary', s($turn['question']), ['dir' => 'auto'])
                 . html_writer::tag('p', s(userdate($turn['timecreated'])))
-                . answer_output::render($turn['response'], null),
+                . answer_output::render($cmid, $turn['response'], "assistant-history-$index"),
             ['class' => 'mb-3']);
     }
 }

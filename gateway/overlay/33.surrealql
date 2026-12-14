@@ -1,0 +1,16 @@
+INSERT IGNORE INTO transformation {
+    id: transformation:moodle_flashcards,
+    name: "Flashcards",
+    title: "Flashcards",
+    description: "Practice one question at a time with an answer, explanation and source excerpt.",
+    prompt: "Create a short set of high-value recall questions. Test one idea per card. Avoid giving away the answer in the question. Explain why the answer follows from the material.",
+    apply_default: false
+};
+INSERT IGNORE INTO transformation {
+    id: transformation:moodle_study_guide,
+    name: "Study Guide",
+    title: "Study Guide",
+    description: "Study a learning goal, key concepts and source excerpts, then test your understanding.",
+    prompt: "Write a focused study guide. Start with one observable learning goal. Build from core concepts to applications or exceptions. End each concept with a self-test. Ask learners to explain how the concepts connect in the last self-test when possible.",
+    apply_default: false
+};

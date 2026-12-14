@@ -1,0 +1,8 @@
+INSERT IGNORE INTO transformation {
+    id: transformation:moodle_mind_map,
+    name: "Mind Map",
+    title: "Mind Map",
+    description: "Organize the source into a central topic, connected branches and supporting excerpts.",
+    prompt: "Build a compact study map of the supplied material. Order branches by how the topic is taught. Distinguish rules from exceptions, retain the final correction in a lecture and preserve units. Use concise meaningful labels. Avoid duplicating ideas or making up missing details.",
+    apply_default: false
+};

@@ -66,7 +66,7 @@ class publish_quiz extends external_api {
         // 2. Save each question to Question Bank.
         $createdqids = [];
         foreach ($questions as $q) {
-            $qid = quiz_builder::create_question($params['courseid'], $category, $q);
+            $qid = quiz_builder::create_question($params['courseid'], $category, $q, number: count($createdqids) + 1);
             $createdqids[] = $qid;
         }
 

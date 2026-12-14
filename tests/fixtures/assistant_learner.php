@@ -81,8 +81,9 @@ try {
         && !empty($courseanswer['citations']), 'The learner did not receive a cited course explanation.');
     $assert(preg_match('/\[[1-9][0-9]*\]/', $courseanswer['answer']) === 1,
         'The course explanation has no numbered citation.');
-    $html = answer_output::render($courseanswer);
-    $assert(str_contains($html, '/mod/resource/view.php?id='), 'The answer renderer omitted its course resource link.');
+    $html = answer_output::render($cmid, $courseanswer);
+    $assert(str_contains($html, '/mod/rayeshassistant/citation.php?id=' . $cmid),
+        'The answer renderer omitted the approved passage link.');
     $emit(['check' => 'learner_course_answer', 'status' => $courseanswer['status'],
         'answer' => $courseanswer['answer'], 'citations' => count($courseanswer['citations']), 'elapsed_seconds' => $courselatency]);
 
@@ -90,7 +91,7 @@ try {
     $general = answer::ask($cmid, 'لطفاً یک توضیح عمومی دربارهٔ درهم‌تنیدگی کوانتومی بده.');
     $assert($general['status'] === 'general' && !empty($general['general']) && empty($general['answer']),
         'The general-knowledge request was not returned as a separately labeled supplement.');
-    $generalhtml = answer_output::render($general);
+    $generalhtml = answer_output::render($cmid, $general);
     $assert(str_contains($generalhtml, s(get_string('generalknowledge', 'mod_rayeshassistant'))),
         'The general explanation has no visible general-knowledge label.');
     $assert(preg_match('/\[[1-9][0-9]*\]/', $general['general']) !== 1,

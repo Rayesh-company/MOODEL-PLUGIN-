@@ -13,6 +13,7 @@ use local_rayeshcore\transcript_editor;
 use local_rayeshcore\transcript_files;
 use local_rayeshcore\transcript_publication;
 use mod_rayeshassistant\activity;
+use mod_rayeshassistant\citation_link;
 use mod_rayeshassistant\conversation_history;
 use mod_rayeshassistant\restore_scope;
 
@@ -41,7 +42,8 @@ $admin = get_admin();
 \core\session\manager::set_user($admin);
 $course = $generator->create_course(['shortname' => 'assistant-original-' . bin2hex(random_bytes(6))]);
 $teacher = $generator->create_user();
-$learner = $generator->create_user();
+$password = bin2hex(random_bytes(18)) . 'Aa9!';
+$learner = $generator->create_user(['password' => $password]);
 $group = $generator->create_group(['courseid' => $course->id]);
 $storage = get_file_storage();
 $waveformat = 'WAVEfmt ' . pack('VvvVVvv', 16, 1, 1, 16000, 32000, 2, 16) . 'data' . pack('V', 32000);
@@ -262,15 +264,59 @@ try {
             $newrelease = transcript_publication::publish($copy->id, $newreview->id, $newtitle, $newsection, 0);
             $assert((int) $newrelease->id !== (int) $release->id && (int) $newrelease->nativecmid !== (int) $mapped->cmid,
                 'The destination release reused the original receipt or activated the archived copy.');
+            $snapshot = course_knowledge::indexable((int) $copy->id, (int) $newrelease->id);
+            $assert($snapshot !== null, 'The independently approved transcript did not have a current native receipt.');
             if ($verifyindex) {
                 $destinationindex = course_knowledge::index($copy->id, $newrelease->id);
                 $assert($destinationindex->state === 'ready' && (int) $destinationindex->sourceid === (int) $newsource->id,
                     'The fresh destination index lacked its own authorized source.');
-                $cmid = get_coursemodule_from_instance('rayeshassistant', $instance->id, $copy->id, false, MUST_EXIST)->id;
-                rayeshassistant_update_instance((object) [
-                    'course' => $copy->id, 'coursemodule' => $cmid, 'instance' => $instance->id, 'name' => $instance->name,
-                    'mode' => $instance->mode, 'retentiondays' => $instance->retentiondays, 'sourceids' => [(int) $newrelease->id],
+            } else {
+                // This restore check needs the ready receipt, without dispatching a processing request.
+                $DB->insert_record(course_knowledge::TABLE, (object) [
+                    'courseid' => $copy->id, 'publicationid' => $newrelease->id, 'revisionid' => $newreview->id,
+                    'sourceid' => $newsource->id, 'fingerprint' => $snapshot['fingerprint'], 'state' => 'ready',
+                    'processingorigin' => 'moodle-local', 'timemodified' => time(),
                 ]);
+            }
+            $cmid = (int) get_coursemodule_from_instance('rayeshassistant', $instance->id, $copy->id, false, MUST_EXIST)->id;
+            rayeshassistant_update_instance((object) [
+                'course' => $copy->id, 'coursemodule' => $cmid, 'instance' => $instance->id, 'name' => $instance->name,
+                'mode' => $instance->mode, 'retentiondays' => $instance->retentiondays, 'sourceids' => [(int) $newrelease->id],
+            ]);
+            $client = curl_init();
+            curl_setopt_array($client, [
+                CURLOPT_CONNECT_TO => ['127.0.0.1:8093:127.0.0.1:80'], CURLOPT_COOKIEFILE => '',
+                CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15,
+            ]);
+            $login = new moodle_url('/login/index.php');
+            curl_setopt($client, CURLOPT_URL, $login->out(false));
+            $form = curl_exec($client);
+            preg_match('/<input[^>]+name="logintoken"[^>]+value="([^"]+)"/i', (string) $form, $parameters);
+            $assert(!empty($parameters[1]), 'Native Moodle login did not provide a session token.');
+            curl_setopt($client, CURLOPT_POSTFIELDS, http_build_query([
+                'username' => $learner->username, 'password' => $password, 'logintoken' => $parameters[1],
+            ]));
+            curl_setopt($client, CURLOPT_FOLLOWLOCATION, true);
+            $home = curl_exec($client);
+            $assert(str_contains((string) $home, '/login/logout.php'), 'The destination learner did not sign in.');
+            curl_setopt_array($client, [CURLOPT_HTTPGET => true, CURLOPT_FOLLOWLOCATION => false]);
+            $passage = $snapshot['segments'][0];
+            $viewer = citation_link::url($cmid, $passage + $snapshot);
+            $viewer->param('transcript', 1);
+            curl_setopt($client, CURLOPT_URL, $viewer->out(false));
+            $page = curl_exec($client);
+            $assert(curl_getinfo($client, CURLINFO_RESPONSE_CODE) === 200
+                && str_contains((string) $page, 'id="transcript-segment-0-1000"')
+                && str_contains((string) $page, $passage['text']),
+                'The restored Assistant did not open the independently approved destination transcript.');
+            $oldviewer = new moodle_url($viewer, [
+                'publicationId' => $release->id, 'artifactRevisionId' => $reviewed->id, 'sourceRevisionId' => $source->id,
+            ]);
+            curl_setopt($client, CURLOPT_URL, $oldviewer->out(false));
+            $page = curl_exec($client);
+            $assert(curl_getinfo($client, CURLINFO_RESPONSE_CODE) === 404 && !str_contains((string) $page, $passage['text']),
+                'The restored Assistant opened the original course transcript using an old receipt.');
+            if ($verifyindex) {
                 \core\session\manager::set_user($learner);
                 $result = course_knowledge::search($copy->id, 'thermodynamics', 6, activity::publication_ids((int) $instance->id));
                 $assert(($result['status'] ?? '') === 'ready' && count($result['hits']) === 1

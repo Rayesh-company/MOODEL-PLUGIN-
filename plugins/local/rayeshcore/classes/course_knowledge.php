@@ -12,10 +12,10 @@ use stdClass;
 /** Qualifies a published transcript for deterministic scoped retrieval. */
 final class course_knowledge {
     public const TABLE = 'local_rayeshcore_knowledge';
-    private const LIMIT = 32;
+    public const MAX_PUBLICATIONS = 32;
     private const LOCAL_ORIGIN = 'moodle-local';
 
-    /** List eligible native transcripts for an authorized course releaser. */
+    /** List eligible course publications for an authorized course releaser. */
     public static function publications(int $courseid): array {
         require_capability('local/rayeshcore:release', studio_access::require_course($courseid));
         return self::eligible_publications($courseid);
@@ -27,17 +27,16 @@ final class course_knowledge {
      *
      * @internal
      * @param int $courseid native course ID
+     * @param int[]|null $publicationids optional subset to validate when saving a configuration
      * @return array publication IDs to native titles
      */
-    public static function configuration_options(int $courseid): array {
+    public static function configuration_options(int $courseid, ?array $publicationids = null): array {
         if (!self::actor_has_access($courseid)) {
             return [];
         }
         $options = [];
-        foreach (self::eligible_publications($courseid) as $row) {
-            if ($row->state === 'ready') {
-                $options[(int) $row->id] = $row->name;
-            }
+        foreach (self::eligible_publications($courseid, readyonly: true, publicationids: $publicationids) as $row) {
+            $options[(int) $row->id] = $row->name;
         }
         return $options;
     }
@@ -68,10 +67,37 @@ final class course_knowledge {
         return self::authorize_groups($courseid, $turns, $publicationids, false);
     }
 
+    /**
+     * Resolve an exact current citation and its optional, separately published TXT transcript.
+     * The caller still enforces the Assistant activity and assessment policy before content is returned.
+     *
+     * @param int $courseid Current Moodle course.
+     * @param array $anchor Exact citation identity without its text.
+     * @param int[] $publicationids Current Assistant publication selection.
+     * @param bool $includetranscript Include the approved segments for a published TXT.
+     * @return array{citation: array, publishedtranscript: bool, segments: array}|null
+     */
+    public static function resolve_citation(int $courseid, array $anchor, array $publicationids, bool $includetranscript): ?array {
+        if (!self::refresh_actor_access($courseid)) {
+            return null;
+        }
+        $snapshots = [];
+        $citation = self::resolve_group($courseid, [$anchor], $publicationids, false, $snapshots)[0] ?? null;
+        if (!$citation) {
+            return null;
+        }
+        $snapshot = $snapshots[$citation['publicationId']];
+        $publishedtranscript = $snapshot['publishedtranscript'] ?? false;
+        return [
+            'citation' => $citation,
+            'publishedtranscript' => $publishedtranscript,
+            'segments' => $includetranscript && $publishedtranscript
+                ? array_map(self::public_segment(...), $snapshot['segments']) : [],
+        ];
+    }
+
     private static function authorize_groups(int $courseid, array $groups, array $publicationids, bool $verifytext): array {
-        reload_all_capabilities();
-        \course_modinfo::clear_instance_cache($courseid);
-        if (!self::actor_has_access($courseid)) {
+        if (!self::refresh_actor_access($courseid)) {
             return [];
         }
         $validated = [];
@@ -80,6 +106,13 @@ final class course_knowledge {
             $validated[$key] = self::resolve_group($courseid, $anchors, $publicationids, $verifytext, $snapshots);
         }
         return $validated;
+    }
+
+    /** Refresh the actor's current Moodle authorization before resolving Publication snapshots. */
+    private static function refresh_actor_access(int $courseid): bool {
+        reload_all_capabilities();
+        \course_modinfo::clear_instance_cache($courseid);
+        return self::actor_has_access($courseid);
     }
 
     /** Resolve citations using native snapshots shared only within this authorization pass. */
@@ -151,24 +184,47 @@ final class course_knowledge {
         self::index($courseid, $publication);
     }
 
-    private static function eligible_publications(int $courseid): array {
+    private static function eligible_publications(int $courseid, bool $readyonly = false, ?array $publicationids = null): array {
         global $DB;
 
-        $rows = $DB->get_records_sql(
+        $params = ['courseid' => $courseid];
+        $filter = '';
+        if ($readyonly) {
+            $filter .= ' AND k.state = :readystate';
+            $params['readystate'] = 'ready';
+        }
+        if ($publicationids !== null) {
+            if (!$publicationids) {
+                return [];
+            }
+            [$insql, $selectedparams] = $DB->get_in_or_equal($publicationids, SQL_PARAMS_NAMED, 'publication');
+            $filter .= " AND pub.id $insql";
+            $params += $selectedparams;
+        }
+        $rows = $DB->get_recordset_sql(
             "SELECT pub.id, CASE WHEN pub.component = 'local_rayeshcore_document' THEN a.title ELSE res.name END AS name, k.state
                FROM {local_rayeshcore_publications} pub
                JOIN {resource} res ON res.id = pub.nativeinstanceid AND res.course = :courseid
                JOIN {local_rayeshcore_artifact_revs} r ON r.id = pub.revisionid
                JOIN {local_rayeshcore_artifacts} a ON a.id = r.artifactid
-          LEFT JOIN {local_rayeshcore_knowledge} k ON k.publicationid = pub.id
+          LEFT JOIN {local_rayeshcore_knowledge} k ON k.publicationid = pub.id AND k.courseid = res.course
               WHERE pub.status = 'published' AND ((pub.component IN ('mod_resource', 'local_rayeshcore_transcript') AND a.kind = 'transcript')
                  OR (pub.component = 'local_rayeshcore_document' AND a.kind = 'document'))
+                    $filter
            ORDER BY pub.id DESC",
-            ['courseid' => $courseid],
-            0,
-            100,
+            $params,
         );
-        return array_filter($rows, static fn(stdClass $row): bool => self::eligible_snapshot($courseid, (int) $row->id) !== null);
+        $eligible = [];
+        try {
+            foreach ($rows as $row) {
+                if (self::eligible_snapshot($courseid, (int) $row->id) !== null) {
+                    $eligible[$row->id] = $row;
+                }
+            }
+        } finally {
+            $rows->close();
+        }
+        return $eligible;
     }
 
     /**
@@ -226,10 +282,12 @@ final class course_knowledge {
      * @param string $query bounded natural language search
      * @param int $limit maximum number of anchors
      * @param int[]|null $publicationids optional configured Assistant release scope
-     * @return array status and eligible exact anchors
+     * @param bool $expandcontext include neighboring approved passages
+     * @param callable|null $beforedispatch recheck the caller's current activity scope and policy
+     * @return array status and eligible exact anchors, or scope_required if the eligible scope exceeds the limit
      */
     public static function search(int $courseid, string $query, int $limit = 6, ?array $publicationids = null,
-            bool $expandcontext = false): array {
+            bool $expandcontext = false, ?callable $beforedispatch = null): array {
         global $DB;
 
         if (!self::actor_has_access($courseid)) {
@@ -254,10 +312,13 @@ final class course_knowledge {
                 if (!$snapshot || self::identity($snapshot) !== self::identity($row)) {
                     continue;
                 }
+                if (count($eligible) === self::MAX_PUBLICATIONS) {
+                    return ['status' => 'scope_required', 'hits' => []];
+                }
                 $eligible[$id] = self::identity($row);
                 $origins[$id] = $row->processingorigin;
                 $documents[$id] = $snapshot;
-                if (count($eligible) === self::LIMIT) {
+                if ($publicationids !== null && count($eligible) === count($publicationids)) {
                     break;
                 }
             }
@@ -268,10 +329,30 @@ final class course_knowledge {
             return self::unavailable();
         }
         try {
-            $queryvector = avalai_embeddings::vectors([$query], 'RETRIEVAL_QUERY')[0];
+            $queryvector = avalai_embeddings::vectors([$query], 'RETRIEVAL_QUERY', $beforedispatch)[0];
             $ranked = [];
             foreach ($documents as $id => $document) {
-                $vectors = avalai_embeddings::document($courseid, $document);
+                $identity = $eligible[$id];
+                $origin = $origins[$id];
+                $vectors = avalai_embeddings::document($courseid, $document, static function () use (
+                    $courseid, $id, $identity, $origin, $beforedispatch
+                ): void {
+                    global $DB, $USER;
+                    // Recheck the approved revision before sending each uncached batch.
+                    if ($beforedispatch !== null) {
+                        $beforedispatch();
+                    } else {
+                        reload_all_capabilities();
+                        \cache::make('core', 'user_group_groupings')->delete($USER->id);
+                        \course_modinfo::clear_instance_cache($courseid);
+                    }
+                    $row = $DB->get_record(self::TABLE, ['courseid' => $courseid, 'publicationid' => $id,
+                        'processingorigin' => $origin, 'state' => 'ready']);
+                    if (!$row || self::identity($row) !== $identity || !self::actor_has_access($courseid)
+                            || self::identity(self::snapshot($courseid, $id, true)) !== $identity) {
+                        throw new moodle_exception('sourcechanged', 'local_rayeshcore');
+                    }
+                });
                 foreach ($document['segments'] as $i => $segment) {
                     $score = array_sum(array_map(static fn($a, $b) => $a * $b, $vectors[$i], $queryvector));
                     if ($score >= 0.45) {
@@ -442,10 +523,12 @@ final class course_knowledge {
         $sources = json_decode($row->sourcejson, true, flags: JSON_THROW_ON_ERROR);
         if ($row->kind === 'document') {
             $sourceid = $draft['sourceRevisionId'] ?? null;
+            $profile = $draft['extractorProfile'] ?? null;
             $hash = hash('sha256', json_encode($draft['segments'], JSON_THROW_ON_ERROR));
             if (($draft['kind'] ?? '') !== 'document' || !is_int($sourceid) || $sources !== [$sourceid]
                     || !hash_equals($row->nativehash, $hash)
-                    || !hash_equals($row->receiptkey, hash('sha256', "document:$courseid:$sourceid:$hash"))
+                    || !in_array($profile, [null, source_preparation::PDF_PROFILE], true)
+                    || !in_array($row->receiptkey, document_evidence::receipt_keys($courseid, $sourceid, $hash, $profile), true)
                     || !$DB->record_exists('local_rayeshcore_source_revs', ['id' => $sourceid, 'courseid' => $courseid, 'cmid' => $cm->id])
                     || source_lifecycle::withdrawal_reason($courseid, $sourceid) !== null) {
                 throw new moodle_exception('sourcechanged', 'local_rayeshcore');
@@ -477,7 +560,7 @@ final class course_knowledge {
             throw new moodle_exception('sourcechanged', 'local_rayeshcore');
         }
         return ['publicationId' => (int) $row->id, 'artifactRevisionId' => (int) $row->revisionid, 'sourceRevisionId' => $sourceid,
-            'fingerprint' => $fingerprint, 'cmid' => (int) $cm->id, 'segments' => $draft['segments']];
+            'fingerprint' => $fingerprint, 'cmid' => (int) $cm->id, 'segments' => $draft['segments'], 'publishedtranscript' => true];
     }
 
     /**

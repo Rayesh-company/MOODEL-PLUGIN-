@@ -70,11 +70,12 @@ class quiz_builder {
      * @param stdClass $category
      * @param array $qdata Array containing question definition.
      * @param bool $plaintext use the reviewed plain-text publication contract
+     * @param int $number Position used for an empty generated name.
      * @return int Created question ID.
      */
-    public static function create_question(int $courseid, stdClass $category, array $qdata, bool $plaintext = false): int {
+    public static function create_question(int $courseid, stdClass $category, array $qdata, bool $plaintext = false, int $number = 1): int {
         $qtype = $qdata['qtype'] ?? 'multichoice';
-        $context = $plaintext ? \context::instance_by_id($category->contextid) : context_course::instance($courseid);
+        $context = \context::instance_by_id($category->contextid, MUST_EXIST);
         $format = $plaintext ? FORMAT_PLAIN : FORMAT_HTML;
         if ($plaintext) {
             if ($context->contextlevel !== CONTEXT_MODULE || (int) $context->get_course_context()->instanceid !== $courseid) {
@@ -95,7 +96,8 @@ class quiz_builder {
         $formdata = new stdClass();
         $formdata->category = $category->id . ',' . $context->id;
         $formdata->qtype = $qtype;
-        $formdata->name = $qdata['name'] ?? substr(strip_tags($qdata['questiontext']), 0, 80);
+        $formdata->name = $qdata['name'] ?? question_name::from_text(
+            html_entity_decode(strip_tags($qdata['questiontext']), ENT_QUOTES | ENT_HTML5, 'UTF-8'), $number);
         $formdata->questiontext = [
             'text' => $qdata['questiontext'],
             'format' => $format,
@@ -293,6 +295,20 @@ class quiz_builder {
         }
         $quizdata->quizpassword = '';
         $quizdata->password = '';
+        if (isset($settings['availability'])) {
+            $quizdata->availabilityconditionsjson = $settings['availability'];
+        }
+        if (isset($settings['reviewoptions'])) {
+            foreach ($settings['reviewoptions'] as $field => $enabled) {
+                $quizdata->$field = $enabled;
+            }
+        } else if (!empty($settings['reviewafter'])) {
+            foreach (['attempt', 'correctness', 'marks', 'specificfeedback', 'generalfeedback', 'rightanswer'] as $field) {
+                foreach (['immediately', 'open', 'closed'] as $period) {
+                    $quizdata->{$field . $period} = 1;
+                }
+            }
+        }
 
         $createdcm = add_moduleinfo($quizdata, $course);
         $quizid = $createdcm->instance;

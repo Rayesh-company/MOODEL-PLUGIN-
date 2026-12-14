@@ -19,7 +19,19 @@ final class document_evidence {
         return $segments;
     }
 
-    public static function release(int $courseid, int $sourceid, array $segments, string $expected): int {
+    /** Bind teacher review to the extraction profile while retaining legacy unversioned form tokens. */
+    public static function review_hash(string $segmenthash, ?string $extractorprofile): string {
+        return $extractorprofile === null ? $segmenthash : hash('sha256', "document-review:$extractorprofile:$segmenthash");
+    }
+
+    /** @return string[] Current profile-specific receipt key followed by the historical candidate. */
+    public static function receipt_keys(int $courseid, int $sourceid, string $segmenthash, ?string $extractorprofile): array {
+        return [hash('sha256', "document-profile:$courseid:$sourceid:$segmenthash:$extractorprofile"),
+            hash('sha256', "document:$courseid:$sourceid:$segmenthash")];
+    }
+
+    public static function release(int $courseid, int $sourceid, array $segments, string $expected,
+            ?string $extractorprofile = null): int {
         global $DB, $USER;
         $context = studio_access::require_course($courseid);
         foreach (['manageartifacts', 'approve', 'release'] as $permission) {
@@ -29,7 +41,10 @@ final class document_evidence {
         if (!$segments || !hash_equals($expected, $hash)) {
             throw new \moodle_exception('sourcechanged', 'local_rayeshcore');
         }
-        $key = hash('sha256', "document:$courseid:$sourceid:$hash");
+        if (!in_array($extractorprofile, [null, source_preparation::PDF_PROFILE], true)) {
+            throw new \moodle_exception('processinginvalid', 'local_rayeshcore');
+        }
+        [$key, $historic] = self::receipt_keys($courseid, $sourceid, $hash, $extractorprofile);
         $lock = \core\lock\lock_config::get_lock_factory('local_rayeshcore_sources')->get_lock($key, 10);
         if (!$lock) {
             throw new \moodle_exception('sourcebusy', 'local_rayeshcore');
@@ -37,19 +52,36 @@ final class document_evidence {
         try {
             $file = source_registry::resolve($courseid, $sourceid);
             $cm = get_fast_modinfo($courseid)->get_cm(\context::instance_by_id($file->get_contextid())->instanceid);
-            $existing = $DB->get_field('local_rayeshcore_publications', 'id', ['receiptkey' => $key]);
-            if ($existing) {
-                return (int) $existing;
+            $existing = $DB->get_records_sql(
+                "SELECT pub.receiptkey, pub.id, revision.payloadjson
+                   FROM {local_rayeshcore_publications} pub
+                   JOIN {local_rayeshcore_artifact_revs} revision ON revision.id = pub.revisionid
+                  WHERE pub.receiptkey IN (:currentkey, :historickey) AND pub.component = 'local_rayeshcore_document'",
+                ['currentkey' => $key, 'historickey' => $historic],
+            );
+            foreach ([$key, $historic] as $candidate) {
+                if (isset($existing[$candidate])) {
+                    $payload = json_decode($existing[$candidate]->payloadjson, true, flags: JSON_THROW_ON_ERROR);
+                    if (($payload['extractorProfile'] ?? null) === $extractorprofile) {
+                        return (int) $existing[$candidate]->id;
+                    }
+                }
             }
             $transaction = $DB->start_delegated_transaction();
             $title = \core_text::substr($file->get_filename(), 0, 250);
+            if ($extractorprofile === source_preparation::PDF_PROFILE) {
+                $title = \core_text::substr($title, 0, 190) . ' · ' . get_string('pdfupdatedpublication', 'local_rayeshcore');
+            }
             if (isset($segments[0]['startMs'])) {
                 $title = \core_text::substr($title, 0, 180) . ' · ' . get_string('videoslidetext', 'local_rayeshcore');
             }
             $package = artifact_registry::create_package($courseid, $title);
             $artifact = artifact_registry::create_artifact($courseid, $package->id, 'document', $title);
-            $revision = artifact_registry::add_revision($courseid, $artifact->id, ['kind' => 'document',
-                'sourceRevisionId' => $sourceid, 'segments' => $segments], [$sourceid]);
+            $payload = ['kind' => 'document', 'sourceRevisionId' => $sourceid, 'segments' => $segments];
+            if ($extractorprofile !== null) {
+                $payload['extractorProfile'] = $extractorprofile;
+            }
+            $revision = artifact_registry::add_revision($courseid, $artifact->id, $payload, [$sourceid]);
             $now = time();
             $approval = $DB->insert_record('local_rayeshcore_approvals', (object) ['revisionid' => $revision->id,
                 'contenthash' => $revision->contenthash, 'approvedby' => $USER->id, 'timecreated' => $now]);
