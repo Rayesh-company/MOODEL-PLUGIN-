@@ -1,0 +1,8 @@
+.rayesh-quiz-review {
+    max-inline-size: 56rem;
+    overflow-wrap: anywhere;
+}
+
+.rayesh-quiz-review summary {
+    cursor: pointer;
+}

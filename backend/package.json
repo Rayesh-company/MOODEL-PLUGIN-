@@ -10,7 +10,8 @@
     "api": "node src/server.ts",
     "worker": "node src/worker.ts",
     "test": "node --test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "qualify:assistant": "node scripts/qualify-generated-explain.ts"
   },
   "dependencies": {
     "pg": "8.16.3"

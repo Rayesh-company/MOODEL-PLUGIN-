@@ -26,7 +26,7 @@ require_once($CFG->dirroot . '/course/modlib.php');
 require_once($CFG->dirroot . '/backup/util/includes/backup_includes.php');
 require_once($CFG->dirroot . '/backup/util/includes/restore_includes.php');
 
-if ($CFG->wwwroot !== 'http://127.0.0.1:8093' || $SITE->shortname !== 'rayesh-p0-001'
+if (!in_array($CFG->wwwroot, ['http://127.0.0.1:8093', 'http://127.0.0.1:8094'], true) || $SITE->shortname !== 'rayesh-p0-001'
         || !getenv('RAYESH_FIXTURE_ADMIN_PASSWORD')) {
     throw new RuntimeException('Run this fixture only in the isolated Moodle environment.');
 }
@@ -127,9 +127,21 @@ try {
         'status' => 'abstain', 'mode' => 'practice', 'citationsjson' => '[]', 'timecreated' => time(),
     ]);
     \core\session\manager::set_user($admin);
-    foreach (['complete', 'omitted', 'legacy', 'legacy-without-link', 'legacy-without-captions'] as $variant) {
+    foreach (['complete', 'omitted', 'marked-captions', 'legacy', 'legacy-without-link', 'legacy-without-captions'] as $variant) {
         $omittranscript = $variant === 'omitted';
         $legacy = str_starts_with($variant, 'legacy');
+        $hascaptions = $legacy || $variant === 'marked-captions';
+        if ($variant === 'marked-captions') {
+            $intro = transcript_publication::caption_intro($origincontext->id, 1);
+            $storage->create_file_from_string([
+                'contextid' => $origincontext->id, 'component' => 'mod_resource', 'filearea' => 'content',
+                'itemid' => 0, 'filepath' => '/', 'filename' => transcript_files::CAPTIONS, 'mimetype' => 'text/vtt', 'sortorder' => 0,
+            ], $bytes[transcript_files::CAPTIONS]);
+            $DB->set_field('resource', 'intro', $intro, ['id' => $release->nativeinstanceid]);
+            ksort($bytes);
+            $DB->set_field('local_rayeshcore_publications', 'nativehash',
+                hash('sha256', json_encode([$intro, $bytes], JSON_THROW_ON_ERROR)), ['id' => $release->id]);
+        }
         $backup = new backup_controller(backup::TYPE_1COURSE, $course->id, backup::FORMAT_MOODLE, backup::INTERACTIVE_YES,
             backup::MODE_GENERAL, $admin->id);
         try {
@@ -223,14 +235,14 @@ try {
         $cm = get_coursemodule_from_id('resource', $mapped->cmid, $copy->id, false, MUST_EXIST);
         $resource = $DB->get_record('resource', ['id' => $cm->instance, 'course' => $copy->id], '*', MUST_EXIST);
         $copycontext = context_module::instance($cm->id);
-        $intro = $legacy ? '' : transcript_publication::caption_intro($copycontext->id, (int) $resource->revision);
+        $intro = $variant === 'marked-captions' ? transcript_publication::caption_intro($copycontext->id, (int) $resource->revision) : '';
         $assert(!$cm->visible && !$cm->visibleold && $resource->intro === $intro
             && !str_contains($resource->intro, '/' . $origincontext->id . '/mod_resource/content/'),
             'The restored transcript was visible or its caption URL pointed at the original context.');
         foreach ($bytes as $filename => $content) {
             $file = $storage->get_file($copycontext->id, 'mod_resource', 'content', 0, '/', $filename);
-            if ($variant === 'legacy-without-captions' && $filename === transcript_files::CAPTIONS) {
-                $assert(!$file, 'The missing-caption restore unexpectedly recovered a caption.');
+            if ($filename === transcript_files::CAPTIONS && (!$hascaptions || $variant === 'legacy-without-captions')) {
+                $assert(!$file, 'The restored text-only File unexpectedly included a caption.');
             } else {
                 $assert($file && $file->get_content() === $content,
                     'Restored transcript or captions differ from the approved native bytes.');
@@ -281,7 +293,7 @@ try {
             \core\session\manager::set_user($admin);
         }
     }
-    echo "Moodle restored native Assistant settings, hidden transcript captions and withdrawn Source mappings without history or authority.\n";
+    echo "Moodle restored native Assistant settings, hidden text and legacy transcript files, and withdrawn Source mappings.\n";
     if ($verifyindex) {
         echo "The authorized destination release rebuilt a fresh scoped PostgreSQL index.\n";
     }

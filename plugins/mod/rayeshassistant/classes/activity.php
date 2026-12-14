@@ -17,7 +17,7 @@ final class activity {
 
     /** @return string[] Locally available teaching modes. */
     public static function modes(): array {
-        return ['explain', 'practice'];
+        return ['explain', 'practice', 'hints'];
     }
 
     /** @return int[] Bounded local retention choices in days, including no history. */

@@ -24,7 +24,7 @@ require_once($CFG->dirroot . '/course/lib.php');
 require_once($CFG->libdir . '/completionlib.php');
 
 $corpus = getenv('RAYESH_FIXTURE_MEDIA_DIR');
-if ($CFG->wwwroot !== 'http://127.0.0.1:8093' || $SITE->shortname !== 'rayesh-p0-001'
+if (!in_array($CFG->wwwroot, ['http://127.0.0.1:8093', 'http://127.0.0.1:8094'], true) || $SITE->shortname !== 'rayesh-p0-001'
         || !getenv('RAYESH_FIXTURE_ADMIN_PASSWORD') || !$corpus) {
     throw new RuntimeException('Run this fixture only in the isolated Moodle and synthetic media environment.');
 }
@@ -82,12 +82,13 @@ $request = static function (CurlHandle $client, moodle_url $url): array {
         'type' => curl_getinfo($client, CURLINFO_CONTENT_TYPE)];
 };
 $login = static function (stdClass $user, string $password) use ($assert, $request): CurlHandle {
+    $url = new moodle_url('/login/index.php');
+    $port = parse_url($url->out(false), PHP_URL_PORT);
     $client = curl_init();
     curl_setopt_array($client, [
-        CURLOPT_CONNECT_TO => ['127.0.0.1:8093:127.0.0.1:80'],
+        CURLOPT_CONNECT_TO => ["127.0.0.1:$port:127.0.0.1:80"],
         CURLOPT_COOKIEFILE => '', CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15,
     ]);
-    $url = new moodle_url('/login/index.php');
     $login = $request($client, $url);
     preg_match('/<input[^>]+name="logintoken"[^>]+value="([^"]+)"/i', $login['body'], $match);
     $assert($login['code'] === 200 && !empty($match[1]), 'Native Moodle login did not provide a session token.');
@@ -107,7 +108,7 @@ $admin = get_admin();
 \core\session\manager::set_user($admin);
 $password = bin2hex(random_bytes(18)) . 'Aa9!';
 $course = $generator->create_course(['shortname' => 'rayesh-transcript-' . bin2hex(random_bytes(6)), 'enablecompletion' => 1]);
-$teacher = $generator->create_user();
+$teacher = $generator->create_user(['password' => $password]);
 $releaser = $generator->create_user();
 $member = $generator->create_user(['password' => $password]);
 $outsider = $generator->create_user(['password' => $password]);
@@ -122,6 +123,7 @@ try {
     groups_add_member($group, $member);
     $httpmember = $login($member, $password);
     $httpoutsider = $login($outsider, $password);
+    $httpteacher = $login($teacher, $password);
     $module = $generator->create_module('resource', ['course' => $course->id, 'defaultfilename' => 'original.wav']);
     $context = context_module::instance($module->cmid);
     $storage->get_file($context->id, 'mod_resource', 'content', 0, '/', 'original.wav')->delete();
@@ -152,6 +154,14 @@ try {
     $marker = 'قاعده α --> β < 3 & 4';
     $fields['segment0text'] = $marker;
     $reviewed = transcript_editor::save($course->id, $revision->id, $fields);
+    $reviewurl = new moodle_url('/local/rayeshcore/transcript.php', ['id' => $course->id, 'revision' => $reviewed->id]);
+    $downloadurl = new moodle_url($reviewurl, ['download' => 1]);
+    $savedfiles = transcript_files::render(json_decode($reviewed->payloadjson, true, flags: JSON_THROW_ON_ERROR));
+    $download = $request($httpteacher, $downloadurl);
+    $assert($download['code'] === 200 && $download['body'] === $savedfiles[transcript_files::TEXT]
+        && str_starts_with($download['type'], 'text/plain'), 'The teacher could not export the saved version as TXT.');
+    $assert(!str_contains($request($httpmember, $downloadurl)['body'], $marker),
+        'The teacher-only download exposed the saved transcript to a student.');
     $expectedtitle = 'Approved transcript';
     $publish = static fn(int $audience, bool $activate = true): stdClass => transcript_publication::publish(
         $course->id, $reviewed->id, $expectedtitle, $section->id, $audience, $activate,
@@ -181,10 +191,31 @@ try {
         && (int) $repeat->nativecmid === (int) $hidden->nativecmid, 'Activation or retry created another native publication.');
 
     $text = $request($httpmember, $texturl);
-    $vtt = $request($httpmember, $vtturl);
+    $assert(!str_starts_with($request($httpmember, $vtturl)['body'], "WEBVTT\n"),
+        'A new native File gave the learner a second download.');
     $assert($text['code'] === 200 && str_starts_with($text['type'], 'text/plain') && str_contains($text['body'], $marker)
         && str_contains($text['body'], '00:00:03.938') && str_contains($text['body'], '00:00:05.138'),
         'The native TXT response lost the reviewed text or gap boundaries.');
+    $page = $request($httpmember, new moodle_url('/mod/resource/view.php', ['id' => $open->nativecmid]));
+    $assert($page['code'] === 200 && !str_contains($page['body'], 'captions.vtt') && str_contains($page['body'], 'transcript.txt'),
+        'The native File page did not expose a single transcript download.');
+
+    $legacytitle = 'Legacy transcript with captions';
+    $legacy = transcript_publication::publish($course->id, $reviewed->id, $legacytitle, $section->id, 0, false);
+    $legacycontext = context_module::instance($legacy->nativecmid);
+    $intro = transcript_publication::caption_intro($legacycontext->id, 1);
+    $storage->create_file_from_string([
+        'contextid' => $legacycontext->id, 'component' => 'mod_resource', 'filearea' => 'content',
+        'itemid' => 0, 'filepath' => '/', 'filename' => transcript_files::CAPTIONS, 'mimetype' => 'text/vtt', 'sortorder' => 0,
+    ], $savedfiles[transcript_files::CAPTIONS]);
+    $DB->set_field('resource', 'intro', $intro, ['id' => $legacy->nativeinstanceid]);
+    ksort($savedfiles);
+    $DB->set_field('local_rayeshcore_publications', 'nativehash',
+        hash('sha256', json_encode([$intro, $savedfiles], JSON_THROW_ON_ERROR)), ['id' => $legacy->id]);
+    $legacyopen = transcript_publication::publish($course->id, $reviewed->id, $legacytitle, $section->id, 0);
+    $assert((int) $legacyopen->id === (int) $legacy->id && $legacyopen->status === 'published',
+        'The legacy staged release could not activate with its original receipt.');
+    $vtt = $request($httpmember, $url($legacyopen, transcript_files::CAPTIONS));
     $assert($vtt['code'] === 200 && str_starts_with($vtt['type'], 'text/vtt') && str_starts_with($vtt['body'], "WEBVTT\n\n")
         && substr_count($vtt['body'], ' --> ') === count($candidate['segments'])
         && str_contains($vtt['body'], '<lang fa>قاعده α --&gt; β &lt; 3 &amp; 4</lang>')
@@ -194,18 +225,12 @@ try {
         $assert(str_contains($vtt['body'], $clock($segment['startMs']) . ' --> ' . $clock($segment['endMs'])),
             'A captured WebVTT cue does not match the reviewed millisecond anchor.');
     }
-    $page = $request($httpmember, new moodle_url('/mod/resource/view.php', ['id' => $open->nativecmid]));
-    $assert($page['code'] === 200 && str_contains($page['body'], 'captions.vtt') && str_contains($page['body'], 'transcript.txt'),
-        'The native File page did not expose both transcript and caption links.');
-
     $restricted = $publish($group->id);
-    foreach ([transcript_files::TEXT => $marker, transcript_files::CAPTIONS => "WEBVTT\n"] as $name => $needle) {
-        $fileurl = $url($restricted, $name);
-        $permitted = $request($httpmember, $fileurl);
-        $denied = $request($httpoutsider, $fileurl);
-        $assert($permitted['code'] === 200 && str_contains($permitted['body'], $needle)
-            && !str_contains($denied['body'], $needle), 'The native File did not enforce membership in the approved audience.');
-    }
+    $restrictedurl = $url($restricted, transcript_files::TEXT);
+    $permitted = $request($httpmember, $restrictedurl);
+    $denied = $request($httpoutsider, $restrictedurl);
+    $assert($permitted['code'] === 200 && str_contains($permitted['body'], $marker)
+        && !str_contains($denied['body'], $marker), 'The native File did not enforce membership in the approved audience.');
     $textfile = static fn(stdClass $receipt): stored_file => $storage->get_file(
         context_module::instance($receipt->nativecmid)->id, 'mod_resource', 'content', 0, '/', transcript_files::TEXT,
     );
@@ -238,18 +263,15 @@ try {
         echo "Detached quiz generation reused the exact approved text Source Revision.\n";
     }
 
-    // A native capability prohibition must apply to both content URLs, even for an enrolled learner.
+    // A native capability prohibition must block the released text, even for an enrolled learner.
     \core\session\manager::set_user($admin);
     $roleid = create_role('Fixture denied File access', 'rayesh-file-denial-' . bin2hex(random_bytes(5)), '');
     $modulecontext = context_module::instance($open->nativecmid);
     role_assign($roleid, $outsider->id, $modulecontext->id);
     assign_capability('mod/resource:view', CAP_PROHIBIT, $roleid, $modulecontext->id, true);
-    foreach ([$texturl, $vtturl] as $fileurl) {
-        $denied = $request($httpoutsider, $fileurl);
-        $assert(!str_contains($denied['body'], $marker) && !str_contains($denied['body'], "WEBVTT\n"),
-            'The native file response ignored a Resource view prohibition.');
-    }
-    $preview = $request($httpmember, new moodle_url('/local/rayeshcore/transcript.php', ['id' => $course->id, 'revision' => $reviewed->id]));
+    $denied = $request($httpoutsider, $texturl);
+    $assert(!str_contains($denied['body'], $marker), 'The native file response ignored a Resource view prohibition.');
+    $preview = $request($httpmember, $reviewurl);
     $assert(!str_contains($preview['body'], $marker), 'The teacher-only transcript review was exposed to a student.');
 
     $stage = static fn(string $title, bool $activate = false): stdClass => transcript_publication::publish(
@@ -263,12 +285,12 @@ try {
         $DB->set_field('resource', $field, $changed, ['id' => $drift->nativeinstanceid]);
         $expect(static fn() => $stage($title, true), 'transcriptpublicationinvalid');
     }
-    $mime = $stage('Changed native caption MIME');
-    $captionrecord = $storage->get_file(
-        context_module::instance($mime->nativecmid)->id, 'mod_resource', 'content', 0, '/', transcript_files::CAPTIONS,
+    $mime = $stage('Changed native transcript MIME');
+    $textrecord = $storage->get_file(
+        context_module::instance($mime->nativecmid)->id, 'mod_resource', 'content', 0, '/', transcript_files::TEXT,
     );
-    $DB->set_field('files', 'mimetype', 'text/plain', ['id' => $captionrecord->get_id()]);
-    $expect(static fn() => $stage('Changed native caption MIME', true), 'transcriptpublicationinvalid');
+    $DB->set_field('files', 'mimetype', 'text/vtt', ['id' => $textrecord->get_id()]);
+    $expect(static fn() => $stage('Changed native transcript MIME', true), 'transcriptpublicationinvalid');
 
     \core\session\manager::set_user($releaser);
     $erased = $stage('Only the releaser is erased');
@@ -300,13 +322,13 @@ try {
         && !str_contains($request($httpmember, $url($withdrawn, transcript_files::TEXT))['body'], $marker),
         'Original withdrawal exposed the incomplete native transcript.');
     $assert($request($httpmember, $texturl)['body'] === $text['body']
-        && str_starts_with($request($httpmember, $url($restricted, transcript_files::CAPTIONS))['body'], "WEBVTT\n")
-        && !str_starts_with($request($httpoutsider, $url($restricted, transcript_files::CAPTIONS))['body'], "WEBVTT\n"),
+        && $request($httpmember, $restrictedurl)['body'] === $permitted['body']
+        && !str_contains($request($httpoutsider, $restrictedurl)['body'], $marker),
         'An independently published transcript changed files or audience after the original was withdrawn.');
     if (getenv('RAYESH_FIXTURE_PROBE_VTT') === '1') {
         echo 'CAPTION_PROBE=' . base64_encode($vtt['body']) . "\n";
     }
-    echo "Native Moodle transcript publication verified hidden staging, identical retries, caption bytes and real learner scope.\n";
+    echo "Native Moodle transcript publication verified teacher TXT download, single-file release, legacy retry and learner scope.\n";
 } finally {
     \core\session\manager::set_user($admin);
     $cleanupfailed = false;

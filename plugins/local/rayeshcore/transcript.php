@@ -5,6 +5,7 @@
 use local_rayeshcore\release_authorization;
 use local_rayeshcore\studio_access;
 use local_rayeshcore\transcript_editor;
+use local_rayeshcore\transcript_files;
 
 require_once(__DIR__ . '/../../config.php');
 
@@ -21,6 +22,14 @@ $latest = $revisionid === (int) array_key_first($history);
 $canedit = has_capability('local/rayeshcore:manageartifacts', $context);
 $canapprove = has_capability('local/rayeshcore:approve', $context);
 $canrelease = has_capability('local/rayeshcore:release', $context);
+if (optional_param('download', false, PARAM_BOOL)) {
+    if (!$canedit && !$canapprove && !$canrelease) {
+        require_capability('local/rayeshcore:manageartifacts', $context);
+    }
+    require_once($CFG->libdir . '/filelib.php');
+    $files = transcript_files::render($draft);
+    send_file($files[transcript_files::TEXT], transcript_files::TEXT, 0, 0, true, true, 'text/plain');
+}
 $params = ['id' => $courseid, 'revision' => $revisionid];
 $url = new moodle_url('/local/rayeshcore/transcript.php', $params);
 $status = optional_param('saved', false, PARAM_BOOL) ? 'transcriptsaved' : null;
@@ -102,6 +111,10 @@ $time = static fn(int $ms): string => sprintf('%02d:%02d.%03d', intdiv($ms, 6000
 $interval = static fn(array $range): string => $time($range['startMs']) . ' – ' . $time($range['endMs']);
 echo $OUTPUT->header();
 echo $OUTPUT->heading($heading);
+if ($canedit || $canapprove || $canrelease) {
+    echo html_writer::tag('p', html_writer::link(new moodle_url($url, ['download' => 1]),
+        get_string('transcriptdownload', 'local_rayeshcore'), ['class' => 'btn btn-outline-primary']));
+}
 echo html_writer::tag('p', html_writer::link(new moodle_url('/local/rayeshcore/jobs.php', ['id' => $courseid]),
     get_string('processingjobs', 'local_rayeshcore')));
 if ($error) {

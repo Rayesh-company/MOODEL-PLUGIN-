@@ -13,6 +13,8 @@ use stdClass;
 final class course_knowledge {
     public const TABLE = 'local_rayeshcore_knowledge';
     private const LIMIT = 32;
+    private const ASSISTANT_SEGMENTS = 128;
+    private const ASSISTANT_BYTES = 32768;
 
     /** List eligible native transcripts for an authorized course releaser. */
     public static function publications(int $courseid): array {
@@ -52,6 +54,47 @@ final class course_knowledge {
      */
     public static function reauthorize(int $courseid, array $anchors, array $publicationids): array {
         return self::authorize_groups($courseid, [$anchors], $publicationids, true)[0] ?? [];
+    }
+
+    /**
+     * Read the complete approved transcript for one learner and its bound processing installation.
+     *
+     * @param int $courseid current Moodle course
+     * @param int $publicationid selected approved transcript
+     * @return array status, and the complete ordered manifest when ready
+     */
+    public static function assistant_evidence(int $courseid, int $publicationid): array {
+        global $DB, $USER;
+
+        reload_all_capabilities();
+        \cache::make('core', 'user_group_groupings')->delete($USER->id);
+        \course_modinfo::clear_instance_cache($courseid);
+        $unavailable = ['status' => 'unavailable', 'anchors' => []];
+        if (!self::actor_has_access($courseid)) {
+            return $unavailable;
+        }
+        $row = $DB->get_record(self::TABLE, ['courseid' => $courseid, 'publicationid' => $publicationid, 'state' => 'ready']);
+        $snapshot = $row ? self::eligible_snapshot($courseid, $publicationid) : null;
+        if (!$snapshot || self::identity($snapshot) !== self::identity($row) || !$snapshot['segments']
+                || !is_string($row->processingorigin) || $row->processingorigin === '') {
+            return $unavailable;
+        }
+        if (count($snapshot['segments']) > self::ASSISTANT_SEGMENTS
+                || array_sum(array_map(static fn(array $segment): int => strlen($segment['text']), $snapshot['segments']))
+                    > self::ASSISTANT_BYTES) {
+            return ['status' => 'oversized', 'anchors' => []];
+        }
+        $identity = self::identity($snapshot);
+        $anchors = array_map(static fn(array $segment): array =>
+            $identity + self::public_segment($segment) + ['cmid' => $snapshot['cmid']], $snapshot['segments']);
+        return ['status' => 'ready', 'publicationid' => $publicationid, 'origin' => $row->processingorigin, 'anchors' => $anchors];
+    }
+
+    /** Recheck every input segment and the bound installation without truncating to the display citation limit. */
+    public static function reauthorize_assistant_evidence(int $courseid, array $manifest, array $publicationids): bool {
+        $id = $manifest['publicationid'] ?? null;
+        return ($manifest['status'] ?? null) === 'ready' && is_int($id) && in_array($id, $publicationids, true)
+            && self::assistant_evidence($courseid, $id) === $manifest;
     }
 
     /**

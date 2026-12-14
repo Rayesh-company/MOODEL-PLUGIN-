@@ -92,7 +92,7 @@ final class restore_links {
                 return true;
             }
         }
-        return transcript_publication::portable_fingerprint($contextid) !== null;
+        return transcript_publication::has_legacy_caption_pair($contextid);
     }
 
     /** Record a course-local transcript mapping without recovering any original authority. */
@@ -111,8 +111,10 @@ final class restore_links {
         $key = hash('sha256', "$restoreid:$courseid:transcript:$cmid");
         $transaction = $DB->start_delegated_transaction();
         // Discard the original context URL even when the file fingerprint does not match.
+        $intro = $verified && transcript_publication::has_legacy_caption_pair($context->id)
+            ? transcript_publication::caption_intro($context->id, $resource->revision) : '';
         $DB->update_record('resource', (object) [
-            'id' => $cm->instance, 'intro' => $verified ? transcript_publication::caption_intro($context->id, $resource->revision) : '',
+            'id' => $cm->instance, 'intro' => $intro,
             'introformat' => FORMAT_HTML,
         ]);
         if (!$DB->record_exists(self::TABLE, ['linkkey' => $key])) {

@@ -1,0 +1,13 @@
+.rayesh-assistant {
+    max-inline-size: 46rem;
+    overflow-wrap: anywhere;
+}
+
+.rayesh-assistant summary {
+    cursor: pointer;
+    padding-block: .25rem;
+}
+
+.rayesh-assistant textarea {
+    resize: vertical;
+}

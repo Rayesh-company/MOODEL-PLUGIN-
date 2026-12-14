@@ -36,7 +36,7 @@ final class conversation_history {
     public static function remember(int $cmid, string $question, array $response): void {
         global $DB, $USER;
 
-        if (!in_array($response['status'], ['grounded', 'abstain'], true)) {
+        if (isset($response['generated']) || !in_array($response['status'], ['grounded', 'abstain'], true)) {
             return;
         }
         $access = activity::require_view($cmid);
@@ -69,8 +69,13 @@ final class conversation_history {
         if (!$days || assessment_policy::blocks((int) $access['course']->id)) {
             return [];
         }
-        $turns = $DB->get_records_select(self::TABLE, 'assistantid = ? AND userid = ? AND timecreated > ?',
-            [$instance->id, $USER->id, time() - $days * DAYSECS], 'timecreated DESC, id DESC', '*', 0, self::PAGE_SIZE);
+        $filter = 'assistantid = ? AND userid = ? AND timecreated > ?';
+        $params = [$instance->id, $USER->id, time() - $days * DAYSECS];
+        if ($instance->mode === 'hints') {
+            $filter .= ' AND mode = ?';
+            $params[] = 'hints';
+        }
+        $turns = $DB->get_records_select(self::TABLE, $filter, $params, 'timecreated DESC, id DESC', '*', 0, self::PAGE_SIZE);
         $scope = activity::publication_ids((int) $instance->id);
         $anchors = [];
         foreach ($turns as $turn) {
@@ -84,7 +89,7 @@ final class conversation_history {
             $results[] = self::replay($turn, $verified[$turn->id] ?? [], $anchors[$turn->id] ?? []);
         }
         $access = activity::refresh_view($cmid);
-        if (!$access || (int) $access['instance']->retentiondays !== $days
+        if (!$access || $access['instance']->mode !== $instance->mode || (int) $access['instance']->retentiondays !== $days
                 || activity::publication_ids((int) $access['instance']->id) !== $scope
                 || assessment_policy::blocks((int) $access['course']->id)) {
             return [];
