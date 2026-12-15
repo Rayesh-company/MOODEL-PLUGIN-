@@ -5,14 +5,57 @@ require '/var/www/html/config.php';
 require_once($CFG->dirroot . '/course/modlib.php');
 require_once($CFG->dirroot . '/group/lib.php');
 
-if (!$CFG->noemailever || $CFG->wwwroot !== 'http://127.0.0.1:18880' || count($argv) < 3) {
+if (!$CFG->noemailever || $CFG->wwwroot !== 'http://127.0.0.1:18880') {
     exit(2);
 }
-[, $mode, $tag] = $argv;
-if (!preg_match('/^assistant-bench-[0-9]{10,14}$/', $tag)) {
+$mode = $argv[1] ?? '';
+$tag = $argv[2] ?? '';
+$tagpattern = 'assistant-bench-[0-9]{10,14}';
+if ($mode === 'clean-all' ? count($argv) !== 2 : !preg_match("/^{$tagpattern}$/D", $tag)) {
     exit(2);
 }
 $course = $DB->get_record('course', ['idnumber' => 'plus-a'], '*', MUST_EXIST);
+if (in_array($mode, ['clean', 'clean-all'], true)) {
+    \core\session\manager::set_user(get_admin());
+    $cleanup = static function(string $tag) use ($DB, $course): void {
+        foreach (['mpassistant' => 'mpassistant', 'resource' => 'resource', 'resource-aux' => 'resource'] as $suffix => $type) {
+            $moduleid = $DB->get_field('modules', 'id', ['name' => $type], MUST_EXIST);
+            $cmid = $DB->get_field('course_modules', 'id',
+                ['course' => $course->id, 'module' => $moduleid, 'idnumber' => $tag . '-' . $suffix]);
+            if ($cmid) {
+                course_delete_module($cmid, false);
+                $DB->delete_records('local_aiquizgen_mpsource', ['courseid' => $course->id, 'cmid' => $cmid]);
+            }
+        }
+        if ($groupid = $DB->get_field('groups', 'id', ['idnumber' => $tag, 'courseid' => $course->id])) {
+            groups_delete_group($groupid);
+        }
+    };
+    if ($mode === 'clean') {
+        $cleanup($tag);
+        exit;
+    }
+
+    $tags = [];
+    foreach ($DB->get_fieldset_select('course_modules', 'idnumber', 'course = :courseid',
+        ['courseid' => $course->id]) as $idnumber) {
+        if (preg_match("/^({$tagpattern})-(?:mpassistant|resource|resource-aux)$/D", $idnumber ?? '', $matches)) {
+            $tags[$matches[1]] = true;
+        }
+    }
+    foreach ($DB->get_fieldset_select('groups', 'idnumber', 'courseid = :courseid',
+        ['courseid' => $course->id]) as $idnumber) {
+        if (preg_match("/^{$tagpattern}$/D", $idnumber ?? '')) {
+            $tags[$idnumber] = true;
+        }
+    }
+    foreach (array_keys($tags) as $fixturetag) {
+        $cleanup($fixturetag);
+    }
+    echo count($tags) . " Assistant benchmark runs cleaned.\n";
+    exit;
+}
+
 $teacher = $DB->get_record('user', ['username' => 'teacher.a'], '*', MUST_EXIST);
 $student = $DB->get_record('user', ['username' => 'student.a'], '*', MUST_EXIST);
 \core\session\manager::set_user($teacher);
@@ -67,18 +110,6 @@ if ($mode === 'hide' || $mode === 'revoke') {
     }
     exit;
 }
-if ($mode === 'clean') {
-    foreach (['mpassistant', 'resource', 'resource-aux'] as $type) {
-        if ($cm = $lookup($type)) {
-            $DB->delete_records('local_aiquizgen_mpsource', ['cmid' => $cm->id]);
-            course_delete_module($cm->id, false);
-        }
-    }
-    if ($group) {
-        groups_delete_group($group);
-    }
-    exit;
-}
 if ($mode !== 'seed' || $group || count($argv) !== 5) {
     exit(2);
 }
@@ -95,15 +126,23 @@ $config = json_decode($original->settingsjson, true, flags: JSON_THROW_ON_ERROR)
 if (count($config['sources']) !== 1 || $config['sources'][0]['kind'] !== 'pdf') {
     throw new RuntimeException('Benchmark requires one linked PDF');
 }
-$fileRef = $DB->get_record('local_aiquizgen_mpsource', ['id' => $profile === 'scan' ? 132 : $config['sources'][0]['id'],
-    'courseid' => $course->id], '*', MUST_EXIST);
+$isscan = $profile === 'scan';
+$fileRef = $DB->get_record('local_aiquizgen_mpsource', ['id' => $isscan ? 132 : $config['sources'][0]['id'],
+    'courseid' => $course->id]);
 $storage = get_file_storage();
-$file = $storage->get_file_by_id($fileRef->storedfileid);
-$expected = $profile === 'scan' ? 'cb70fd767c609621ed75bc44b7af96f7fd3840d3' : $config['sources'][0]['revision'];
-if (!$file || $file->get_contenthash() !== $expected) {
+$file = $fileRef ? $storage->get_file_by_id($fileRef->storedfileid) : false;
+$expected = $isscan ? 'cb70fd767c609621ed75bc44b7af96f7fd3840d3' : $config['sources'][0]['revision'];
+$fixturepath = '/tmp/' . $tag . '.pdf';
+if ($isscan && !$file && is_file($fixturepath)) {
+    $revision = sha1_file($fixturepath);
+} else {
+    $revision = $file ? $file->get_contenthash() : false;
+}
+if ($revision !== $expected) {
     throw new RuntimeException('Benchmark source revision changed');
 }
 
+$transaction = $DB->start_delegated_transaction();
 $group = groups_create_group((object)['courseid' => $course->id, 'name' => $tag, 'idnumber' => $tag]);
 groups_add_member($group, $student->id);
 groups_add_member($group, $teacher->id);
@@ -118,7 +157,7 @@ $module = static fn($type) => (object)[
 $resource = add_moduleinfo($module('resource'), $course);
 $filerecord = [
     'contextid' => context_module::instance($resource->coursemodule)->id, 'component' => 'mod_resource',
-    'filearea' => 'content', 'itemid' => 0, 'filepath' => '/', 'filename' => $file->get_filename(),
+    'filearea' => 'content', 'itemid' => 0, 'filepath' => '/', 'filename' => $file ? $file->get_filename() : 'benchmark-scan.pdf',
     'mimetype' => 'application/pdf', 'sortorder' => 1,
 ];
 if ($profile === 'electronics-large') {
@@ -129,8 +168,13 @@ if ($profile === 'electronics-large') {
     }
     $filerecord['filename'] = 'large-electronics-benchmark.pdf';
     $copy = $storage->create_file_from_pathname($filerecord, $filepath);
-} else {
+} else if ($file) {
     $copy = $storage->create_file_from_storedfile($filerecord, $file);
+} else {
+    $copy = $storage->create_file_from_pathname($filerecord, $fixturepath);
+    if ($copy->get_contenthash() !== $expected) {
+        throw new RuntimeException('Benchmark source revision changed during upload');
+    }
 }
 $ref = (new \local_aiquizgen\moodle_plus_files($course))->attach($book, $resource->coursemodule,
     $copy->get_id(), $copy->get_contenthash());
@@ -164,5 +208,6 @@ if ($profile === 'mixed-native') {
     $input->selected[$token2] = $input->excerpt[$token2] = $input->reading[$token2] = 1;
 }
 $assistant = add_moduleinfo($input, $course);
+$transaction->allow_commit();
 echo json_encode(['cmid' => $assistant->coursemodule, 'sourceCmid' => $resource->coursemodule,
     'revision' => $copy->get_contenthash()], JSON_THROW_ON_ERROR);

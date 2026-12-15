@@ -25,6 +25,8 @@ Keep PDFs in their existing authorized storage. Save metrics, hashes and test re
 
 ## Deployment checks
 
+Finish each local benchmark with `php tests/fixtures/moodle_assistant_real_pdf.php clean <tag>`. If a run was interrupted, use `clean-all` in the local fixture to remove its tagged benchmark activities and groups. For a scan run without a staged scan resource in Moodle, supply the original scan as `/tmp/<tag>.pdf` inside the Moodle container. The fixture checks its source hash before adding a temporary activity.
+
 Verify the PHP plugin, gateway, API, worker and workspace frontend as one release. Keep a copy of the exact prior runtime files. Validate the Moodle catalog, actual student turn and original evidence links after rollout. Verify the 200-page file through the teacher gateway and retain before/after logs. Protect the original activities' visibility and source permissions during all tests.
 
 Run `tests/moodle_plus_source_embeddings.py <export>` against the pinned database SDK and schema. Cover provider failure, failed publish after deletion, same-source competing refreshes, metadata edits, and withdrawal of vectors when the source text changes. A failed refresh of the same text must preserve the previous complete set. Rerun the same live ingestion artifact with `--refresh` and check that all original vectors remain visible until the replacement commits, the source records the new generation, and staging is empty. Report provider and database publish time separately from the time to readable text.
