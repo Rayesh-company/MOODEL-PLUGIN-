@@ -55,11 +55,101 @@ def page_font_encodings(content):
         yield from read_font_encodings(stream, PDFPage, name2unicode, resolve1, literal_name)
 
 
+def conflicting_digits(font, resource, manager):
+    """Check Identity-H subsets whose ToUnicode collapses different decimal digits."""
+    from pdfminer.pdffont import TrueTypeFont
+    from pdfminer.pdftypes import resolve1
+
+    descendant, = resolve1(font["DescendantFonts"])
+    descendant = resolve1(descendant)
+    if getattr(descendant.get("Subtype"), "name", "") != "CIDFontType2":
+        return None
+    if getattr(resolve1(descendant.get("CIDToGIDMap")), "name", None) != "Identity":
+        return None
+    parsed = manager.get_font(getattr(resource, "objid", None), font)
+    source = getattr(parsed.unicode_map, "cid2unichr", {})
+    digits = {i: c for i, c in source.items() if len(c) == 1 and c.isdecimal()}
+    if len(digits) < 2 or len(set(digits.values())) == len(digits):
+        return None
+    descriptor = resolve1(descendant["FontDescriptor"])
+    data = resolve1(descriptor["FontFile2"]).get_data()
+    if len(data) > 8 * 1024 * 1024:
+        return None
+    cmap = TrueTypeFont(parsed.fontname, io.BytesIO(data)).create_unicode_map().cid2unichr
+    # Require the full ten-glyph decimal alphabet and a demonstrated collision.
+    values = {i: str(int(c)) for i, c in cmap.items() if len(c) == 1 and c.isdecimal()}
+    if set(values.values()) != set("0123456789") or not digits.keys() <= values.keys():
+        return None
+    if len({(c, values[i]) for i, c in digits.items()}) <= len(set(digits.values())):
+        return None
+    return parsed, {i: (c, values[i]) for i, c in digits.items()}
+
+
+def digit_positions(page, manager, maps):
+    from pdfminer.pdfdevice import PDFTextDevice
+    from pdfminer.pdfinterp import PDFPageInterpreter
+
+    positions = {}
+
+    class Reader(PDFTextDevice):
+        def render_char(self, matrix, font, fontsize, scaling, rise, cid, ncs, graphicstate):
+            pair = maps.get(font, {}).get(cid)
+            if pair and not rise:
+                key = (font.fontname, round(matrix[4], 2), round(matrix[5], 2))
+                positions.setdefault(key, set()).add(pair)
+            return font.char_width(cid) * fontsize * scaling
+
+    PDFPageInterpreter(manager, Reader(manager)).process_page(page)
+    return positions
+
+
+def repair_decimal_digits(layer, units, bounded, fonts, positions):
+    """Require the same font, source character and origin in two independent readers."""
+    source = list(units)
+    for i, char in enumerate(units):
+        if not char.isdecimal():
+            continue
+        buf = ctypes.create_string_buffer(256)
+        raw.FPDFText_GetFontInfo(layer.raw, i, buf, len(buf), None)
+        name = buf.value.decode("utf-8", "replace")
+        if name not in fonts:
+            continue
+        x, y = ctypes.c_double(), ctypes.c_double()
+        raw.FPDFText_GetCharOrigin(layer.raw, i, x, y)
+        candidates = set()
+        for dx in (-.01, 0, .01):
+            for dy in (-.01, 0, .01):
+                candidates.update(positions.get((name, round(x.value + dx, 2), round(y.value + dy, 2)), ()))
+        # A known broken map cannot substantiate an unmatched or ambiguous value.
+        pair = next(iter(candidates)) if len(candidates) == 1 else None
+        source[i] = pair[1] if pair and pair[0] == char else "\ufffd"
+    if units.replace("\r", "").replace("\n", "") != bounded.replace("\r", "").replace("\n", ""):
+        if source != list(units):
+            raise ValueError("Unaligned decimal glyphs")
+        return units, bounded
+    visible = iter(c for c in source if c not in "\r\n")
+    return "".join(source), "".join(c if c in "\r\n" else next(visible) for c in bounded)
+
+
 def read_font_encodings(stream, pdf_page, name2unicode, resolve1, literal_name):
+    from pdfminer.pdfinterp import PDFResourceManager
+
+    manager = PDFResourceManager()
+    cache = {}
     for page in pdf_page.get_pages(stream):
         encodings = {}
+        maps = {}
         for reference in resolve1(page.resources.get("Font", {})).values():
             font = resolve1(reference)
+            if (getattr(font.get("Encoding"), "name", "") == "Identity-H"
+                    and "ToUnicode" in font and getattr(reference, "objid", None)):
+                try:
+                    if reference.objid not in cache:
+                        cache[reference.objid] = conflicting_digits(font, reference, manager)
+                    if record := cache[reference.objid]:
+                        maps[record[0]] = record[1]
+                except Exception:
+                    cache[reference.objid] = None
             if not font.get("Subtype") or literal_name(font["Subtype"]) != "Type1" or not font.get("BaseFont"):
                 continue
             name = literal_name(font["BaseFont"]).split("+")[-1]
@@ -83,6 +173,8 @@ def read_font_encodings(stream, pdf_page, name2unicode, resolve1, literal_name):
                     values[code] = value
                 code += 1
             encodings.setdefault(name, []).append(values)
+        if maps:
+            encodings[None] = (page, manager, maps)
         yield encodings
 
 
@@ -395,6 +487,14 @@ def native_text(page, layer, encodings=None):
         return bounded, {}
     units = "".join(chr(raw.FPDFText_GetUnicode(layer.raw, i)) for i in range(count))
     if encodings:
+        if None in encodings and any(c.isdecimal() for c in units):
+            source_page, manager, maps = encodings[None]
+            try:
+                positions = digit_positions(source_page, manager, maps)
+            except Exception:
+                positions = {}
+            units, bounded = repair_decimal_digits(layer, units, bounded,
+                                                   {f.fontname for f in maps}, positions)
         # Never treat a literal input control as a fraction marker.
         units = units.replace(FRACTION_BAR, "\x01")
         bounded = bounded.replace(FRACTION_BAR, "\x01")

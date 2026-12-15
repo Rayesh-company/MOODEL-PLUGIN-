@@ -7,7 +7,7 @@ const maxPdfPages = 500;
 const maxStreamedPdfBytes = 100 * 1024 * 1024;
 const maxTextBytes = 256 * 1024;
 const maxPdfManifestBytes = 16 * 1024 * 1024;
-const pdfProfiles = new Set(['pdfium-v2', 'pdfium-v3', 'pdfium-v4', 'pdfium-v5']);
+const pdfProfiles = new Set(['pdfium-v2', 'pdfium-v3', 'pdfium-v4', 'pdfium-v5', 'pdfium-v6']);
 
 export function validateTransformationRequest(value) {
   validateWorkspace(value);

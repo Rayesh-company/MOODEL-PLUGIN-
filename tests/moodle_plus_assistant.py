@@ -478,7 +478,7 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(pdf, "extract", return_value=newer) as extract:
             path = Path(folder) / "original.pdf"
             path.write_bytes(original)
-            for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4", pdf.PROFILE):
+            for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4", "pdfium-v5", pdf.PROFILE):
                 index = {"sha256": digest, "profile": profile, "pages": entries,
                          "revision": pdf._revision(prior, digest, entries, profile)}
                 source = dict(self.source, full_text=prior, id="source:weather",
@@ -500,7 +500,7 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(HTTPException) as error:
                         await ask(self.request)
                     self.assertEqual(error.exception.status_code, 409)
-            self.assertEqual(extract.await_count, 3)
+            self.assertEqual(extract.await_count, 1 + len(pdf.PRIOR_RANGE_PROFILES))
 
     async def test_cross_language_followup_carries_an_authorized_citation(self):
         quote = "The output voltage remains constant at 20 V."

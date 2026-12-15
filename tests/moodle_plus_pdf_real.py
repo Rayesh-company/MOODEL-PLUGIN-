@@ -87,6 +87,13 @@ async def main():
     eq_line = next(i for i, line in enumerate(pages[58]["text"].splitlines(), 1) if "(240 kΩ)" in line)
     assert any(n == eq_line and x <= 2840 and y <= 5185 and right >= 4070 and top >= 5380
                for n, x, y, right, top in pages[58]["lineBoxes"])
+    # Both rendered comparison tables in Example 4.5, including their separate units.
+    rows = pages[66]["text"].splitlines()
+    starts = [i for i, line in enumerate(rows) if line == "β IB (μA) IC (mA) VCE (V)"]
+    assert [rows[i+1:i+3] for i in starts] == [
+        ["50 47.08 2.35 6.83", "100 47.08 4.71 1.64"],
+        ["50 40.1 2.01 13.97", "100 36.3 3.63 9.11"],
+    ]
     assert assistant.outline_review(pages, list(assistant.pdf_chunks("file:137", pages)))
 
     # Verify a legacy index still validates and a changed index cannot validate.
@@ -95,11 +102,11 @@ async def main():
                     "pages": [[old[0]["status"], len(legacy_text), {}]]}
     legacy_index["revision"] = moodle_pdf._revision(legacy_text, legacy_index["sha256"],
                                                    legacy_index["pages"], moodle_pdf.LEGACY_PROFILE)
-    for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4"):
+    for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4", "pdfium-v5"):
         prior = dict(legacy_index, profile=profile, revision=moodle_pdf._revision(
             legacy_text, legacy_index["sha256"], legacy_index["pages"], profile))
         assert moodle_pdf.source_pages(legacy_text, prior)[0]["text"] == legacy_text
-    assert moodle_pdf.PROFILE == "pdfium-v5"
+    assert moodle_pdf.PROFILE == "pdfium-v6"
     try:
         moodle_pdf.source_pages(legacy_text + " altered", legacy_index)
     except ValueError:
