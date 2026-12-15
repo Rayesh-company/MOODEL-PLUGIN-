@@ -21,4 +21,12 @@ $observers = [
         'eventname' => \core\event\user_deleted::class,
         'callback' => \local_aiquizgen\moodle_plus_quiz_review::class . '::user_deleted',
     ],
+    [
+        'eventname' => '\core\event\course_module_deleted',
+        'callback' => '\local_aiquizgen\learning_observers::module_deleted',
+    ],
+    [
+        'eventname' => '\core\event\course_deleted',
+        'callback' => '\local_aiquizgen\learning_observers::course_deleted',
+    ],
 ];

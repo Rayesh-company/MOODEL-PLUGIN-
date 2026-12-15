@@ -35,4 +35,22 @@ $capabilities = [
             'manager' => CAP_ALLOW,
         ],
     ],
+    'local/aiquizgen:lecturemanage' => [
+        'riskbitmask' => RISK_PERSONAL,
+        'captype' => 'write',
+        'contextlevel' => CONTEXT_COURSE,
+        'archetypes' => ['manager' => CAP_ALLOW, 'editingteacher' => CAP_ALLOW],
+    ],
+    'local/aiquizgen:lectureview' => [
+        'captype' => 'read',
+        'contextlevel' => CONTEXT_COURSE,
+        'archetypes' => ['manager' => CAP_ALLOW, 'editingteacher' => CAP_ALLOW, 'teacher' => CAP_ALLOW,
+            'student' => CAP_ALLOW],
+    ],
+    'local/aiquizgen:assistantuse' => [
+        'captype' => 'read',
+        'contextlevel' => CONTEXT_COURSE,
+        'archetypes' => ['manager' => CAP_ALLOW, 'editingteacher' => CAP_ALLOW, 'teacher' => CAP_ALLOW,
+            'student' => CAP_ALLOW],
+    ],
 ];
