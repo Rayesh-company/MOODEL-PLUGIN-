@@ -1,5 +1,7 @@
 """Independent Persian PDF checks. The references were transcribed from the rendered first pages."""
 import asyncio
+import base64
+from unittest.mock import patch
 import hashlib
 import json
 import re
@@ -64,6 +66,34 @@ def check_tables(pages):
     print(f"Matched {fields} numeric fields in Persian tables")
 
 
+async def check_table_evidence(content):
+    from api import moodle_assistant_api as assistant
+    from api import moodle_assistant_retrieval as retrieval
+
+    document = dict(key="file:137", kind="pdf", revision=hashlib.sha1(content).hexdigest(),
+                    data=base64.b64encode(content).decode())
+
+    async def tied(notebook, question, previous, texts, usage):
+        return [0.0] * len(texts)
+
+    cases = [
+        ("در جدول ۲ صفحه ۱۷ میانگین واریانس استخراج‌شده برای رهبری تحول‌گرا چقدر است؟",
+         17, "رهبری تحولگرا 0/7580 0/8137 0/7796"),
+        ("در جدول ۶ ضریب مسیر فرضیه ۱ چند است؟", 19, "1 مزاج بلغم رهبری تحولگرا -0/008 0/133"),
+    ]
+    for question, page, quote in cases:
+        request = assistant.Request(notebook="notebook:benchmark", documents=[document],
+                                    history=[], question=question)
+        with patch.object(retrieval, "semantic_scores", side_effect=tied):
+            selection = await assistant.passages(request)
+        first = selection.parts[0]
+        assert first["page"] == page and quote in first["text"]
+        output = json.dumps({"answer": quote, "citations": [{"passage": 1, "quote": quote}]})
+        ref, = assistant.verify(output, selection.parts)["citations"]
+        assert ref["page"] == page and ref["quote"] == quote and ref["lineBoxes"]
+    print("Both Persian table rows ranked first with tied scores and verified citation locations")
+
+
 async def verify():
     for path, number, gold in subjects:
         content = path.read_bytes()
@@ -72,6 +102,7 @@ async def verify():
         if path == paper:
             assert hashlib.sha256(content).hexdigest() == "4d57a8eacdb795442681e50caa378a1adabe2287184a887de38956bb16a96d8f"
             check_tables(result["pages"])
+            await check_table_evidence(content)
         text = normalize(result["pages"][0].get("text", ""))
         print(json.dumps({"file": path.name, "sha256": hashlib.sha256(content).hexdigest(),
                           "pages": len(result["pages"]), "usable": sum(bool(p.get("text")) for p in result["pages"]),

@@ -292,6 +292,30 @@ def explicit_pages(question):
         r"(?<!\w)(?:صفحه[ٔ‌ی]*|الصفحة|page)\s*(\d{1,5})(?!\w)", question.translate(TRANSLATE), re.I) if int(n)}
 
 
+TABLE_REFERENCE = re.compile(
+    r"(?<!\w)(?:table|(?:ال)?جدول)\s*(?:(?:شماره|رقم|no\.?)\s*)?[:.،#]?\s*"
+    r"([0-9]{1,5}(?:[.٫-][0-9]{1,5})?)(?!\w|[.٫-][0-9])", re.I)
+
+
+def table_priority(question, passages, pages):
+    """Match numbered captions at source line starts, ignoring incidental prose references."""
+    requested = {m[1].replace("٫", ".") for m in TABLE_REFERENCE.finditer(question.translate(TRANSLATE))}
+    if not requested:
+        return []
+    matches = []
+    for i, part in enumerate(passages):
+        if pages and part.get("page") not in pages:
+            continue
+        text = part["text"].translate(TRANSLATE)
+        starts = [a for a, _, _ in part["locations"] if a >= 0] if "locations" in part else [0]
+        for offset in starts:
+            match = TABLE_REFERENCE.match(text, offset)
+            if match and match[1].replace("٫", ".") in requested:
+                matches.append(i)
+                break
+    return matches[:4]
+
+
 def candidate_groups(passages, lexical):
     """Compress neighboring passages before applying the embedding request budget."""
     if len(passages) <= MAX_CANDIDATES:
@@ -313,14 +337,17 @@ def candidate_groups(passages, lexical):
 
 
 async def rank_passages(notebook, question, previous, passages, usage=None, previous_answer="", pinned=()):
+    explicit = explicit_pages(question)
+    tables = table_priority(question, passages, explicit)
     if len(passages) <= MAX_RESULTS and sum(len(part["text"]) for part in passages) <= CONTEXT_CHARS:
+        if tables:
+            return [passages[i] for i in dict.fromkeys(tables + list(range(len(passages))))]
         return passages
 
     lexical = lexical_scores(question, previous, [words(part["text"]) for part in passages])
     # A previous answer can disambiguate a follow-up locally. It cannot supply
     # a passage, alter its text, or bring a passage with no match into scope.
     anchors = phrases(previous_answer)
-    explicit = explicit_pages(question)
     for i, part in enumerate(passages):
         if anchors and lexical[i] and not anchors.isdisjoint(phrases(part["text"])):
             lexical[i] *= 2
@@ -328,6 +355,9 @@ async def rank_passages(notebook, question, previous, passages, usage=None, prev
             lexical[i] += 2 * math.log1p(len(passages))
     pinned_ids = {id(part) for part in pinned}
     priority = [i for i, part in enumerate(passages) if id(part) in pinned_ids]
+    direct = sorted((i for i, part in enumerate(passages) if part.get("page") in explicit),
+                    key=lexical.__getitem__, reverse=True)
+    priority = tables + direct[:4] + priority
     candidates = candidate_groups(passages, lexical)
     semantic = None
     try:

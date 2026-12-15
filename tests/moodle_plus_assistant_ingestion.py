@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+from tempfile import NamedTemporaryFile
 
 import requests
 
@@ -19,6 +20,25 @@ session = requests.Session()
 session.trust_env = False
 session.headers["Authorization"] = "Bearer " + os.environ["OPEN_NOTEBOOK_PASSWORD"]
 result_file = Path(sys.argv[1])
+
+
+def save_record(record):
+    """Keep the last durable job handle intact if the observer stops while writing."""
+    with NamedTemporaryFile(dir=result_file.parent, prefix=result_file.name + ".",
+                            mode="w", encoding="utf-8", delete=False) as pending:
+        path = Path(pending.name)
+        try:
+            json.dump(record, pending, indent=2)
+            pending.flush()
+            os.fsync(pending.fileno())
+        except BaseException:
+            pending.close()
+            path.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(path, result_file)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def checked(response):
@@ -49,7 +69,7 @@ def verify_refresh(record):
         assert response["success"]
         record["refresh"] = {"job": response["command_id"], "generation_before": before["generation"],
                              "counts": [], "started": time.time()}
-        result_file.write_text(json.dumps(record, indent=2), encoding="utf-8")
+        save_record(record)
     refresh = record["refresh"]
     assert re.fullmatch(r"command:[a-zA-Z0-9_-]+", refresh["job"])
     deadline = time.monotonic() + 90
@@ -74,12 +94,32 @@ def verify_refresh(record):
             assert job["success"] and row["generation"] != refresh["generation_before"]
             assert not any(entry["total"] for entry in row["staging"])
             refresh.update(job_seconds=job["processing_seconds"], generation_after=row["generation"])
-            result_file.write_text(json.dumps(record, indent=2), encoding="utf-8")
+            save_record(record)
             print(json.dumps(refresh), flush=True)
             return
-        result_file.write_text(json.dumps(record, indent=2), encoding="utf-8")
+        save_record(record)
         time.sleep(0.5)
     raise SystemExit("Refresh still pending, resume with the same result path.")
+
+
+def verify_tables(record):
+    question = "در صفحه ۶۷ برای β = 100 مقدار IC و VCE را در هر دو جدول مثال ۴٫۵ جداگانه با واحد مقایسه کن."
+    request = {"notebook": record["notebook"], "question": question,
+               "documents": [{"key": record["source"], "kind": "source", "revision": record["revision"]}]}
+    response = checked(session.post(api + "moodle-internal/assistant/ask", json=request, timeout=95))
+    answer = response["answer"].translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩٫", "01234567890123456789."))
+    expected = [("4.71", "1.64", "47.08"), ("3.63", "9.11", "36.3")]
+    previous = -1
+    for current, voltage, base in expected:
+        first = re.search(r"(?<![\d.−-])" + re.escape(current) + r"\s*(?:mA|میلی[\s‌]*آمپر)", answer)
+        second = re.search(r"(?<![\d.−-])" + re.escape(voltage) + r"\s*(?:V\b|ولت)", answer)
+        assert first and second and previous < first.start() < second.start(), "Check table order, units and values"
+        previous = second.start()
+        refs = [c for c in response["citations"] if c["key"] == record["source"] and c["page"] == 67
+                and f"100 {base} {current} {voltage}" in c["quote"] and "IC (mA) VCE (V)" in c["quote"]
+                and len(c.get("lineBoxes", [])) >= 2]
+        assert refs, "Missing a located header and matching beta=100 row"
+    print("Both page 67 tables have ordered currents, voltages, units and located citations")
 
 
 if result_file.exists():
@@ -94,7 +134,7 @@ else:
         files={"file": ("Electronic_Devices_and_Circuit-101-200.pdf", pdf, "application/pdf")}))
     record = {"notebook": book, "source": source["id"], "command": source["command_id"],
               "sha1": digest, "started": start, "text_ready_s": None, "embedded_chunks": 0}
-    result_file.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    save_record(record)
     print(json.dumps(record), flush=True)
 
 deadline = time.monotonic() + 90
@@ -144,13 +184,16 @@ while time.monotonic() < deadline:
                       source_job_s=command.get("processing_seconds"),
                       embedding_job=embedding["id"], embedding_job_s=embedding.get("processing_seconds"))
         record.pop("vectors_ready_s", None)
-        result_file.write_text(json.dumps(record, indent=2), encoding="utf-8")
+        save_record(record)
         print(json.dumps(record), flush=True)
         break
-    result_file.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    save_record(record)
     time.sleep(1.0)
 else:
     raise SystemExit("Observation window closed, retry with the same result path to resume.")
 
 if "--refresh" in sys.argv[2:]:
     verify_refresh(record)
+
+if "--tables" in sys.argv[2:]:
+    verify_tables(record)

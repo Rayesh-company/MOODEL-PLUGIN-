@@ -579,6 +579,20 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ref["partial"])
         self.assertEqual(ref["lineBoxes"], pages[-1]["lineBoxes"])
 
+    async def test_table_priority_preserves_physical_page_and_full_id(self):
+        parts = [{"page": 2, "text": "جدول :۲ داده"} for _ in range(50)]
+        parts += [{"page": 17, "text": "جدول ۲.۱ مورد دیگر"},
+                  {"page": 17, "text": "در جدول ۲ توضیح دادیم"},
+                  {"page": 17, "text": "جدول ۲۰ مورد دیگر"}]
+        target = {"page": 17, "text": "متن جدول :2 مقدار", "locations": [(4, 17, [])]}
+        with patch.object(retrieval, "semantic_scores", return_value=list(range(54, 0, -1))):
+            ranked = await retrieval.rank_passages("notebook:test", "جدول شماره ۲ صفحه ۱۷", "", parts + [target])
+        self.assertIs(ranked[0], target)
+        self.assertEqual(len(ranked), retrieval.MAX_RESULTS)
+        self.assertEqual(retrieval.table_priority("Table 2.1", parts, set()), [50])
+        self.assertEqual(retrieval.table_priority("الجدول رقم ٢", [target], set()), [0])
+        self.assertEqual(retrieval.table_priority("table 2", [target], {18}), [])
+
     async def test_fused_heading_survives_conflicting_semantic_ranking(self):
         parts = [{"text": f"متن شماره {i}"} for i in range(60)]
         target = {"text": "تستتورينگ"}
