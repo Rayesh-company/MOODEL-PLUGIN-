@@ -68,3 +68,17 @@ The live upload had text after 2.38 seconds and all 182 vectors after 24.2 secon
 When answering a question against an older validated PDF index, the Assistant checks that the uploaded file resolves inside the configured uploads directory and that its bytes match the SHA-256 digest in the authorized index. It reads a bounded snapshot and uses updated pages only if the page count, numbering and usable-page coverage agree. This leaves the original publication revision, historical citations, saved text and stored notebook embeddings unchanged. The Assistant ranks the current passages using content-keyed vectors. Rebuilding the notebook's own persisted search index is a separate operation.
 
 Run the Assistant and real-file tests above. Check the original and updated text on page 59, identical contents ordering, an edited source, an inaccessible file, changed bytes, a matching file outside uploads, a blank page, a large snapshot and the byte limit. An unavailable original leaves the validated prior extraction in use. An invalid source revision must be withheld. Archived notebooks stay inaccessible.
+
+## Persian contents review on the scanned book
+
+Run the offline tool with the same scan and a local Persian-capable font. The standard test uses the Ubuntu Tesseract Persian model and Arial on Windows. The optional WSL flag can be omitted for native Tesseract.
+
+```powershell
+python -B gateway/moodle_pdf_ocr_draft.py $pdf 2 3 --toc-page 2 --toc-page 3 --digit-font C:/Windows/Fonts/arial.ttf --wsl-distro Ubuntu --timeout 60 > draft.json
+python -B tests/moodle_plus_scan_digits.py $pdf C:/Windows/Fonts/arial.ttf
+python -B tests/moodle_plus_scan_headings.py draft.json $labels
+```
+
+Use UTF-8 output. Keep the private reference in a UTF-8 text file with one topic per line, omitting section IDs and printed page numbers. Transcribe page 2 left (12 rows), page 3 right (21) and page 3 left (22), top to bottom. Include both entries for printed page 28. Preserve Latin symbols, case and punctuation. The scorer removes initial section markers, whitespace and formatting controls and uses NFC. It counts blank headings and returns failure for any mismatched pair. This focused score excludes section-ID accuracy, spacing and chapter headers. It cannot certify full scanned text.
+
+On the same 55 development rows, both readers matched every printed number. Standard Persian OCR matched 38 complete pairs with 24 edits across 839 normalized characters (2.86%). The upstream tessdata_best Persian model (SHA-256 `99e420969b5ddd2cb135b416316a7ed417c59c4faf9e0d28941348f6448114df`) matched 42 pairs with 18 edits (2.15%). Both failed exact review, including mixed-script technical labels. The row boxes support human verification. Keep draft output separate from approved evidence.

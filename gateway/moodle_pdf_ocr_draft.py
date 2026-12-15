@@ -59,7 +59,7 @@ def ocr_panel(image, box, command, language, timeout, options=(), psm="3"):
     with image.crop(box) as crop, io.BytesIO() as data:
         crop.save(data, format="PNG")
         result = subprocess.run([*command, "stdin", "stdout", "-l", language, "--psm", psm,
-                                 *options, "tsv"],
+                                 *options, "-c", "tessedit_create_tsv=1"],
                                 input=data.getvalue(), capture_output=True, check=True, timeout=timeout)
     groups = defaultdict(list)
     for word in csv.DictReader(io.StringIO(result.stdout.decode("utf-8-sig")), delimiter="\t",
@@ -173,6 +173,81 @@ def persian_column(image, panel, font_path):
     return rows if len(rows) >= 4 and values == sorted(values) else []
 
 
+def read_labels(image, panel, rows, command, timeout):
+    """Deskew dotted RTL rows and keep unverified OCR, including section identifiers."""
+    import cv2
+
+    if not rows:
+        return
+    x, _, right, _ = panel
+    height = int(np.median([(r["number_region"][3] - r["number_region"][1]) * image.height for r in rows]))
+    width = right - x
+    if height < 4 or 3 * height * len(rows) > 2 * MAX_SIDE:
+        return
+    stride = 3 * height
+    canvas = np.full((stride * len(rows), width), 255, np.uint8)
+    for i, row in enumerate(rows):
+        _, t, r, b = row["number_region"]
+        mid = int((t + b) * image.height / 2)
+        start = int(r * image.width) + height // 4
+        top = mid - height
+        if top < 0 or mid + height * 2 > image.height or start >= right:
+            continue
+        with image.crop((start, top, right, mid + height * 2)) as part:
+            arr = np.asarray(part)
+        stats = cv2.connectedComponentsWithStats((arr < 165).astype("uint8"))[2][1:]
+        # Follow a dotted leader from the number towards the text. Leave uncertain rows empty.
+        dots = sorted(
+            (a + w, c + h / 2)
+            for a, c, w, h, area in stats
+            if 0.025 * height <= w < 0.33 * height
+            and 0.025 * height <= h < 0.33 * height
+            and 1.05 * height <= c + h / 2 < 2.65 * height
+        )
+        chain = []
+        for u, v in dots:
+            if chain and (u - chain[-1][0] > 1.8 * height or abs(v - chain[-1][1]) > 0.2 * height):
+                if len(chain) >= 10:
+                    break
+                chain.clear()
+            chain.append((u, v))
+        if len(chain) < 10 or chain[0][0] > 3 * height or chain[-1][0] - chain[0][0] < 3 * height:
+            continue
+        slope, offset = np.polyfit(*zip(*chain), 1)
+        if abs(slope) > 0.04:
+            continue
+        left = int(chain[-1][0]) + 2
+        if left >= arr.shape[1]:
+            continue
+        strip = cv2.warpAffine(
+            arr,
+            np.float32([[1, 0, 0], [-slope, 1, 1.8 * height - offset]]),
+            (arr.shape[1], stride),
+            borderValue=255,
+        )
+        canvas[i * stride + height // 2 : (i + 1) * stride - height // 2, start - x + left :] = strip[
+            height // 2 : -(height // 2), left:
+        ]
+        row["row_region"] = [
+            (start + left) / image.width,
+            top / image.height,
+            right / image.width,
+            (mid + height * 2) / image.height,
+        ]
+    with Image.fromarray(canvas) as batch:
+        lines = ocr_panel(batch, (0, 0, *batch.size), command, "fas", timeout, psm="6")
+    matches = defaultdict(list)
+    for line in lines:
+        _, t, _, b = line["region"]
+        i = int((t + b) * len(rows) / 2)
+        if i < len(rows) and "row_region" in rows[i] and i <= t * len(rows) < b * len(rows) <= i + 1:
+            matches[i].append(line)
+    for i, group in matches.items():
+        if len(group) == 1:
+            rows[i]["heading_candidate"] = group[0]["text"]
+            rows[i]["lowest_word_confidence"] = group[0]["lowest_word_confidence"]
+
+
 def scan(pdf, pages, command, language, timeout, toc_pages=(), digit_font=None):
     if pdf.stat().st_size > MAX_INPUT_BYTES:
         raise ValueError("PDF exceeds the preparation limit")
@@ -195,6 +270,7 @@ def scan(pdf, pages, command, language, timeout, toc_pages=(), digit_font=None):
                             record["toc_rows"] = toc_rows(image, box, lines, command, language, timeout)
                             if digit_font and "fas" in language.split("+"):
                                 record["digit_candidates"] = persian_column(image, box, digit_font)
+                                read_labels(image, box, record["digit_candidates"], command, timeout)
                         entry["panels"].append(record)
             except (pdfium.PdfiumError, ValueError, UnicodeError, subprocess.SubprocessError) as error:
                 entry["status"] = "incomplete"
