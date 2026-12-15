@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass
 from typing import Literal
@@ -946,7 +947,7 @@ async def check_review_claims(model, evidence, points, usage):
                HumanMessage(content=json.dumps({"review_points": review_points}, ensure_ascii=False))]
     call = {"kind": "chat", "input": None, "output": None}
     usage.append(call)
-    message = await model.ainvoke(payload, max_tokens=900)
+    message = await model.ainvoke(payload, max_tokens=min(3000, 900 + 420 * len(review_points)))
     record_chat_usage(call, message)
     try:
         if truncated(message):
@@ -1002,6 +1003,23 @@ def record_chat_usage(call, message):
         value = reported.get(standard, legacy.get(alternate))
         if type(value) is int and value >= 0:
             call[field] = value
+
+
+def review_excerpt_fallback(evidence):
+    """Offer original excerpts without releasing any of an unfinished review."""
+    citations = []
+    for group in evidence.review_groups:
+        focused = [n for n in group if evidence.parts[n-1].get("review_focus")]
+        options = excerpt_options(evidence.parts, focused or group)
+        for key, excerpts in options.items():
+            quote = next((s for s in excerpts if s.endswith((".", "؟", "!", "?"))
+                          and not any(c["quote"] == s for c in citations)), None)
+            if quote:
+                citations.extend(source_citations([Citation(passage=int(key), quote=quote)], evidence.parts))
+                break
+    if citations:
+        return {"answer": "", "citations": citations, "notice": "verified_excerpt_only"}
+    return {"answer": "", "citations": []}
 
 
 def verified_excerpt_fallback(request, parts):
@@ -1199,7 +1217,14 @@ async def generate_answer(request, usage):
         context["focus_passages"] = [i for i, part in enumerate(parts, 1) if part.get("review_focus")]
     payload = [SystemMessage(content="Teacher guidance: " + request.instructions + "\n" + guidance),
                HumanMessage(content=json.dumps(context, ensure_ascii=False))]
-    model = await provision_langchain_model(str(payload), None, "chat", max_tokens=3000)
+    # Reasoning providers can consume the answer budget before emitting JSON.
+    # Scale the allowance with the number of independently cited teaching points.
+    draft_limit = 6000 if request.history or requested_pages else 3000 + min(len(evidence.review_groups), 5) * 600
+    model = await provision_langchain_model(str(payload), None, "chat", max_tokens=draft_limit)
+    # Only opt in on deployments whose OpenAI-compatible provider supports it.
+    effort = os.getenv("MOODLE_ASSISTANT_REASONING_EFFORT", "").strip()
+    if effort in {"low", "medium", "high"} and type(model).__module__.startswith("langchain_openai."):
+        model = model.bind(reasoning_effort=effort)
     figure_retry = False
     partial_review = {"answer": "", "citations": []}
     accepted = {}
@@ -1213,8 +1238,14 @@ async def generate_answer(request, usage):
                 try:
                     if truncated(message):
                         if evidence.review_language:
+                            if not attempt:
+                                context["excerpt_options"] = excerpt_options(parts, range(1, len(parts)+1))
+                                context["length_retry"] = (
+                                    "Give one short sentence per group. Use numeric excerpt IDs to avoid copying "
+                                    "text. Return only the points JSON."
+                                )
                             raise InvalidReview("truncated")
-                        raise ValueError("Incomplete response")
+                        raise UnverifiedQuestion("incomplete_generation")
                     output = clean_thinking_content(extract_text_content(message.content))
                     if not evidence.review_language:
                         if figure_retry:
@@ -1280,6 +1311,8 @@ async def generate_answer(request, usage):
                         reason = str(error) if isinstance(error, InvalidReview) else "invalid_format"
                         logger.info("Assistant review validation failed. Reason={} Attempt={}", reason, attempt + 1)
                         if attempt >= 2 or (attempt and (not context.get("excerpt_options") or not accepted)):
+                            if reason == "truncated" and not partial_review["citations"]:
+                                return review_excerpt_fallback(evidence)
                             return partial_review
                         if isinstance(error, InvalidReview) and error.missing_groups:
                             context["missing_review_groups"] = error.missing_groups
@@ -1336,9 +1369,19 @@ async def generate_answer(request, usage):
                             "If no part is supported, return an empty answer and citations."
                         )
                     payload = [payload[0], HumanMessage(content=json.dumps(context, ensure_ascii=False))]
-    except TimeoutError as error:
+    except Exception as error:
+        status = getattr(error, "status_code", None)
+        if not isinstance(error, TimeoutError) and (isinstance(error, HTTPException)
+                or status not in (429, 502, 503, 504)):
+            raise
+        logger.info("Assistant upstream unavailable. Status={}", status or "timeout")
         if partial_review["citations"]:
             return partial_review
-        if fallback := verified_excerpt_fallback(request, parts):
+        fallback = (review_excerpt_fallback(evidence) if evidence.review_language
+                    else verified_excerpt_fallback(request, parts))
+        if status:
+            notice = "provider_quota" if getattr(error, "code", None) == "insufficient_quota" else "provider_unavailable"
+            return {**(fallback or {"answer": "", "citations": []}), "notice": notice}
+        if fallback:
             return fallback
         raise HTTPException(504, "Assistant response timed out") from error

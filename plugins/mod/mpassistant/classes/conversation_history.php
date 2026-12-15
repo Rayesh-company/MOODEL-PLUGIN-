@@ -48,7 +48,8 @@ final class conversation_history {
             'status' => $response['answer'] === '' ? 'abstain' : 'grounded', 'mode' => 'explain',
             'citationsjson' => json_encode($response['citations'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
             'answerjson' => json_encode(['answer' => $response['answer'], 'scope' => self::materials($scope),
-                'notice' => in_array($response['notice'] ?? '', ['scan_needs_review', 'verified_excerpt_only'], true)
+                'notice' => in_array($response['notice'] ?? '', ['scan_needs_review', 'verified_excerpt_only',
+                    'provider_unavailable', 'provider_quota'], true)
                     ? $response['notice'] : null],
                 JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
         ];

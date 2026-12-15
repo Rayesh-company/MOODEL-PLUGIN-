@@ -118,6 +118,14 @@ class MoodlePdfTest(unittest.TestCase):
         layer.get_charbox.side_effect = [(0, 0, 8, 8), (1, 0, 9, 8)]
         self.assertIsNone(glyph("3"))
 
+    def test_damaged_lines_preserve_only_intact_locations(self):
+        info = {"lineBoxes": [[i, i*10, 0, i*10+5, 5] for i in range(1, 8)]}
+        with patch.object(worker, "native_text", return_value=("x�\n  \nfirst\n−�3\nlast\n�", info)):
+            page = worker.inspect_page(Mock())
+        self.assertEqual(page["status"], "unprocessed")
+        self.assertEqual(page["text"], "first\n\nlast")
+        self.assertEqual(page["lineBoxes"], [[1, 30, 0, 35, 5], [3, 50, 0, 55, 5]])
+
     def test_diagram_geometry_rejects_mixed_rows_and_raised_powers(self):
         layer = Mock()
         text = "a b c = = = 0 V"

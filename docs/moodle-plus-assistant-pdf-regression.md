@@ -134,3 +134,25 @@ On 16 pages of the incident file, the PDF drew long fractions separately from th
 Run `python tests/moodle_plus_pdf_stream.py <export>` against the 200-page file. After the checkpoint restart, inspect physical pages 13, 75 and 89. Page 13 has an ideal diode example with signed values and prose above or below the fraction bar. Page 89 contains a printed equation next to a circuit. The PDF stores the equals signs in a separate run. Reorder the glyphs only when the positions show an interleaved single line with aligned equals signs. The reconstruction transcribes the printed text only. It cannot infer unlabelled connections.
 
 The v8 to v9 comparison changed only pages 13 and 89 of 200. Both pages still require visual review and both retain their highlight locations. The surrounding text on page 89 must keep its mathematical symbols. Check the original 100-page attachment again and require all 19 locked equation lines, all 31 contents references and 100 pages with locations.
+
+## Version 10 line locations and exact conversation replay
+
+An invalid character used to remove highlight coordinates for the entire page. The reader now drops each damaged line, keeps the break between intact lines and adjusts the surviving line numbers. Run the PDF unit tests and the Persian passage checks below. A page with damaged text still carries a warning.
+
+The fresh electronics upload produced all 100 pages in 2.34 seconds and 182 embeddings in 24.54 seconds. The page 90 substitution, page 76 feedback path and page 4 Zener transition passed the live figure replay. The exact contents request returned 31 citations. These measurements came from the local pilot.
+
+Run `python tests/moodle_plus_assistant_figures.py <ingestion-report.json> --conversation` in the same environment. Require a five-point review followed by the Persian Zener question with the exact previous answer and source revisions. Recheck the Markdown-free response and its links in the learner HTTP test. The replay fails on any excerpt-only recovery. Run `php tests/moodle_plus_assistant_notices.php` to check notices, language coverage and access revocation.
+
+The provider twice exhausted a 3,000-token draft limit. A complete five-point review required 5,171 output tokens and its audit used 1,107. The assistant now allocates up to 6,000 for a review, follow-up or explicit page request and up to 3,000 for a review audit. The same wall-clock deadline applies. Set `MOODLE_ASSISTANT_REASONING_EFFORT=low` only on compatible deployments. The pilot used this optional setting after the initial replay. A rejected or unfinished draft is never released. In the last run the provider returned insufficient_quota, and the live API returned provider_quota with five checked excerpts. Repeat the two-turn generation when credit is available. Keep this release check open until both turns pass together.
+
+## Persian passage benchmark
+
+Run `python tests/moodle_plus_pdf_passages.py <workspace> <pdf-passages-fa.json> wsl.exe -d Ubuntu -- env TESSDATA_PREFIX=<linux-model-directory> tesseract` with the private transcripts and original PDFs. The benchmark checks the input hashes. Use Tesseract 5.5 with the Persian best model (SHA-256 99e420969b5ddd2cb135b416316a7ed417c59c4faf9e0d28941348f6448114df) and the English model (SHA-256 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2). The native check uses an isolated page of the long book. The rendered checks use local OCR on page images. They do not certify a full 862-page upload or performance on photographic scans. Normalize NFC and omit whitespace, format characters and elongation marks. Preserve punctuation, numerals and letters.
+
+| Source and physical page | Normalized characters | Native errors | Initial OCR errors | After gap recovery | With suggested readings |
+|---|---:|---:|---:|---:|---:|
+| tarhe-kolli, 432 | 289 | 0 | 46 | 7 | 7 |
+| math1, 17 | 191 | No located text | 6 | 6 | 4 |
+| C1-b-1, 3 | 192 | No located text | 2 | 2 | 2 |
+
+The gap detector checks for ink between regularly spaced lines and tries at most three isolated rows per panel. The separate `--check-latin` option in the draft utility uses two character segmentation modes for an isolated digit in Persian prose. It preserved the original digits 7 and 2, suggesting r and Z for manual review. Its alternatives are never used as authorized evidence. Aggregate character errors fell from 54/672 to 15/672 after gap recovery, or 13/672 with both suggestions accepted. Treat these passages as regression samples. Broader independent scans, equations and directed diagram connections require separate qualification.

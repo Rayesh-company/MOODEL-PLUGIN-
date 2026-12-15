@@ -217,6 +217,43 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("گزیده", result["answer"])
         self.assertEqual(len(result["usage"]), 3)
 
+    async def test_review_length_stops_never_release_the_unfinished_draft(self):
+        source = self.review_source()
+        model = AsyncMock()
+        model.ainvoke.return_value = AIMessage(content="unfinished", response_metadata={"finish_reason": "length"})
+        with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": source}), \
+                patch("api.moodle_assistant_api.provision_langchain_model", return_value=model) as provision:
+            response = await ask(self.request)
+        self.assertGreater(provision.await_args.kwargs["max_tokens"], 3000)
+        self.assertEqual(model.ainvoke.await_count, 2)
+        retry = json.loads(model.ainvoke.await_args.args[0][1].content)
+        self.assertTrue(retry["excerpt_options"])
+        self.assertEqual(response["notice"], "verified_excerpt_only")
+        self.assertEqual(response["answer"], "")
+        self.assertEqual(len(response["citations"]), 5)
+        for cite in response["citations"]:
+            self.assertIn(cite["quote"], source["pages"][cite["page"]-1]["text"])
+
+    async def test_rate_limit_during_audit_returns_only_original_evidence(self):
+        source = self.review_source()
+        model = AsyncMock()
+        draft = AIMessage(content=json.dumps({"points": [{
+            "explanation": "A claim that still needs checking.",
+            "citation": {"passage": 1, "quote": "متن شماره"},
+        }]}))
+        limited = RuntimeError("sensitive provider message")
+        limited.status_code = 429
+        limited.code = "insufficient_quota"
+        model.ainvoke.side_effect = [draft, limited]
+        with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": source}), \
+                patch("api.moodle_assistant_api.provision_langchain_model", return_value=model):
+            response = await ask(self.request)
+        self.assertEqual(response["notice"], "provider_quota")
+        self.assertEqual(response["answer"], "")
+        self.assertEqual(len(response["citations"]), 5)
+        self.assertNotIn("sensitive", str(response))
+        self.assertNotIn("claim", str(response))
+
     async def test_partial_review_discloses_omissions_after_retry(self):
         source = self.review_source()
         model = AsyncMock()
@@ -478,7 +515,7 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(pdf, "extract", return_value=newer) as extract:
             path = Path(folder) / "original.pdf"
             path.write_bytes(original)
-            for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4", "pdfium-v5", "pdfium-v6", "pdfium-v7", "pdfium-v8", pdf.PROFILE):
+            for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4", "pdfium-v5", "pdfium-v6", "pdfium-v7", "pdfium-v8", "pdfium-v9", pdf.PROFILE):
                 index = {"sha256": digest, "profile": profile, "pages": entries,
                          "revision": pdf._revision(prior, digest, entries, profile)}
                 source = dict(self.source, full_text=prior, id="source:weather",

@@ -73,7 +73,109 @@ def ocr_panel(image, box, command, language, timeout, options=(), psm="3"):
         lines.append({"text": " ".join(text for text, _, _ in group),
                       "region": [round(value, 5) for value in (min(x1), min(y1), max(x2), max(y2))],
                       "lowest_word_confidence": min(score for _, _, score in group)})
+        digits = [{"index": i, "digit": text, "region": bounds, "confidence": score}
+                  for i, (text, bounds, score) in enumerate(group) if len(text) == 1 and text in "0123456789"]
+        if digits:
+            lines[-1]["isolated_digits"] = digits
     return lines
+
+
+def check_latin_symbols(image, lines, command, timeout):
+    """Offer conflicting Latin readings for teacher review, keeping every numeric original."""
+    remaining = 8
+    for line in lines:
+        words = line["text"].split()
+        if (len(words) < 5 or sum(c.isalpha() and "\u0600" <= c <= "\u06ff" for c in line["text"]) < 12
+                or sum(c.isdecimal() for c in line["text"]) != 1):
+            continue
+        for item in line.get("isolated_digits", []):
+            index = item["index"]
+            if index == 0 or index >= len(words)-1 or words[index] != item["digit"]:
+                continue
+            if remaining <= 0:
+                return
+            remaining -= 1
+            a, b, c, d = item["region"]
+            x, y, r, t = round(a*image.width), round(b*image.height), round(c*image.width), round(d*image.height)
+            if not (2 <= x < r <= image.width-2 and 2 <= y < t <= image.height-2
+                    and 6 <= r-x <= 90 and 10 <= t-y <= 100):
+                continue
+            with image.crop((x-2, y-2, r+2, t+2)) as tile:
+                with tile.resize((2*tile.width, 2*tile.height)) as scaled, ImageOps.expand(scaled, 12, 255) as patch:
+                    try:
+                        readings = [ocr_panel(patch, (0, 0, *patch.size), command, "eng", min(5, timeout), psm=mode)
+                                    for mode in ("10", "13")]
+                    except subprocess.SubprocessError:
+                        return
+            if not all(len(rows) == 1 and rows[0]["lowest_word_confidence"] >= 75 for rows in readings):
+                continue
+            letter = readings[0][0]["text"]
+            if (len(letter) == 1 and letter.isascii() and letter.isalpha()
+                    and readings[1][0]["text"] == letter
+                    and readings[0][0]["lowest_word_confidence"] > item["confidence"]):
+                words[index] = letter
+                line["alternative_text"] = " ".join(words)
+                line["review_reason"] = "digit-or-latin-letter"
+
+
+def missing_rows(image, panel, lines):
+    """Locate a single skipped line inside a regularly spaced text block."""
+    if len(lines) < 5:
+        return
+    width, height = image.size
+    left, top, right, bottom = panel
+    boxes = [(round(a*width), round(b*height), round(c*width), round(d*height))
+             for a, b, c, d in (line["region"] for line in lines)]
+    centers = [(b+d)/2 for _, b, _, d in boxes]
+    if any(b <= a for a, b in zip(centers, centers[1:])):
+        return  # Mixed columns or overlapping lines.
+    pitch = float(np.median(np.diff(centers)))
+    if not 12 <= pitch <= (bottom-top)/5:
+        return
+    pixels = np.asarray(image)
+    for i, (a, b) in enumerate(zip(centers, centers[1:])):
+        if not 1.75*pitch <= b-a <= 2.25*pitch:
+            continue
+        overlap = min(boxes[i][2], boxes[i+1][2])-max(boxes[i][0], boxes[i+1][0])
+        if overlap < .35*(right-left):
+            continue
+        mid = (a+b)/2
+        y1 = max(boxes[i][3]+1, round(mid-.5*pitch), top)
+        y2 = min(boxes[i+1][1]-1, round(mid+.5*pitch), bottom)
+        if y2-y1 < .65*pitch:
+            continue
+        ink = pixels[y1:y2, left:right] < 145
+        if not .007 < ink.mean() < .24 or ink.mean(axis=1).max() > .55:
+            continue
+        if ink.any(axis=0).mean() < .14 or ink.any(axis=1).mean() < .18:
+            continue
+        ys, xs = np.where(ink)
+        pad = max(3, round(.21*pitch))
+        yield i, (max(left, left+int(xs.min())-pad), max(y1, y1+int(ys.min())-pad),
+                  min(right, left+int(xs.max())+1+pad), min(y2, y1+int(ys.max())+1+pad))
+
+
+def recover_skipped_lines(image, panel, lines, command, language, timeout):
+    """Keep initial evidence intact if a bounded second pass cannot recover a row."""
+    recovered = list(lines)
+    for attempt, (index, crop) in enumerate(missing_rows(image, panel, lines)):
+        if attempt >= 3:
+            break
+        try:
+            rows = ocr_panel(image, crop, command, language, min(timeout, 12), psm="13")
+        except subprocess.SubprocessError:
+            break
+        if len(rows) != 1 or len(rows[0]["text"].split()) < 2:
+            continue
+        if any(c.isdecimal() for c in rows[0]["text"]):
+            # A missed measurement requires direct visual review. Never add a guessed number.
+            continue
+        row = rows[0]
+        if row["text"] in (lines[index]["text"], lines[index+1]["text"]):
+            continue
+        row["recovered_gap"] = True
+        recovered.insert(index+1+len(recovered)-len(lines), row)
+    return recovered
 
 
 def toc_rows(image, box, lines, command, language, timeout):
@@ -334,7 +436,7 @@ def vector_arrows(page):
     return found
 
 
-def scan(pdf, pages, command, language, timeout, toc_pages=(), digit_font=None):
+def scan(pdf, pages, command, language, timeout, toc_pages=(), digit_font=None, check_latin=False):
     if pdf.stat().st_size > MAX_INPUT_BYTES:
         raise ValueError("PDF exceeds the preparation limit")
     with pdf.open("rb") as stream:
@@ -352,6 +454,10 @@ def scan(pdf, pages, command, language, timeout, toc_pages=(), digit_font=None):
                     panels = page_panels(image, any(lang in language.split("+") for lang in ("fas", "ara", "urd", "heb")))
                     for side, box in panels:
                         lines = ocr_panel(image, box, command, language, timeout)
+                        if number not in toc_pages:
+                            lines = recover_skipped_lines(image, box, lines, command, language, timeout)
+                            if check_latin and "fas" in language.split("+"):
+                                check_latin_symbols(image, lines, command, timeout)
                         record = {"side": side, "lines": lines}
                         if number in toc_pages:
                             record["toc_rows"] = toc_rows(image, box, lines, command, language, timeout)
@@ -374,8 +480,9 @@ if __name__ == "__main__":
     cli.add_argument("--timeout", type=int, default=20)
     cli.add_argument("--toc-page", type=int, action="append", default=[],
                      help="Also read a visible left page-number column separately on this PDF page")
+    cli.add_argument("--check-latin", action="store_true", help="Suggest Latin alternatives for isolated digits in Persian prose")
     cli.add_argument("--digit-font", type=Path, help="Local Persian font for optional OpenCV digit drafts")
     options = cli.parse_args()
     command = ["wsl.exe", "-d", options.wsl_distro, "--", "tesseract"] if options.wsl_distro else ["tesseract"]
     print(json.dumps(scan(options.pdf, list(dict.fromkeys(options.pages)), command, options.language,
-                          min(60, max(1, options.timeout)), options.toc_page, options.digit_font), ensure_ascii=False, indent=2))
+                          min(60, max(1, options.timeout)), options.toc_page, options.digit_font, options.check_latin), ensure_ascii=False, indent=2))

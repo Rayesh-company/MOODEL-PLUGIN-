@@ -9,20 +9,39 @@ import time
 import requests
 
 
-def ask(session, row, question, page, phrase):
+def turn(session, row, question, history=()):
     started = time.monotonic()
     response = session.post(
         "http://127.0.0.1:18896/api/moodle-internal/assistant/ask",
         headers={"Authorization": "Bearer " + os.environ["OPEN_NOTEBOOK_PASSWORD"]},
-        json={"notebook": row["notebook"], "question": question,
+        json={"notebook": row["notebook"], "question": question, "history": list(history),
               "documents": [{"key": row["source"], "revision": row["revision"], "kind": "source"}]},
         timeout=95, allow_redirects=False,
     )
     response.raise_for_status()
     reply = response.json()
     answer = reply["answer"].strip()
-    print(page, round(time.monotonic() - started, 2), answer, flush=True)
+    print(question, round(time.monotonic() - started, 2), reply.get("notice"), len(reply["citations"]),
+          [u.get("output") for u in reply.get("usage", []) if u["kind"] == "chat"], answer, flush=True)
     assert answer and not reply.get("notice"), "Excerpt-only fallback"
+    return {"question": question, "answer": answer, "citations": [
+        {**c, "revision": row["revision"]} for c in reply["citations"]]}
+
+
+def replay_conversation(session, row):
+    outline = turn(session, row, "موضوعات اصلی جزوه را به ترتیب و با شمارهٔ صفحه فهرست کن.")
+    assert len(outline["citations"]) == 31
+    assert all(c["quote"] in outline["answer"] for c in outline["citations"])
+    review = turn(session, row, "مهم‌ترین نکته‌های درس را برای مرور کوتاه خلاصه کن.")
+    assert len(review["citations"]) == 5
+    follow = turn(session, row, "تنظیم‌کنندهٔ زنری رو بیشتر توضیح بده", [review])
+    assert re.search("زی?نر", follow["answer"]) and re.search("ولتاژ|جریان|بار", follow["answer"])
+    assert any(re.search("Zener|load resistance|output voltage", c["quote"], re.I) for c in follow["citations"])
+
+
+def ask(session, row, question, page, phrase):
+    reply = turn(session, row, question)
+    answer = reply["answer"]
     assert any(c["page"] == page and c.get("partial") and c.get("lineBoxes")
                and phrase in c["quote"] for c in reply["citations"])
     assert all(not c["quote"].startswith("34 dc") for c in reply["citations"])
@@ -34,6 +53,9 @@ if __name__ == "__main__":
     assert row["sha1"] == "5e17de2c5e2b6c505ec6cd225ae3f7410b626ae1"
     with requests.Session() as session:
         session.trust_env = False
+        if "--conversation" in sys.argv[2:]:
+            replay_conversation(session, row)
+            sys.exit(0)
         fraction = ask(session, row,
                        "در صفحه ۹۰، در حل مثال ۴٫۲۲ برای محاسبه RC چه مقادیر عددی در صورت و مخرج کسر جایگذاری شده و حاصل نهایی چیست؟",
                        90, "(20 V − 10 V − 2 V)/(2 mA) = (8 V)/(2 mA) = 4 kΩ")

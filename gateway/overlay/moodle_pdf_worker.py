@@ -736,9 +736,15 @@ def inspect_page(page, encodings=None):
         result = {"status": "readable", **info}
         damaged = bool(INVALID_TEXT.search(text))
         if "\ufffd" in text:
-            result.pop("lineBoxes", None)
-            # An invalid UTF-16 sequence can hide part of a number.
-            text = "\n".join("" if "\ufffd" in line else line for line in text.split("\n")).strip()
+            # A damaged line can hide digits. Keep a paragraph break in its
+            # place, and rebase surviving locations after trimming the prefix.
+            lines = ["" if "\ufffd" in line else line for line in text.split("\n")]
+            skipped = next((i for i, line in enumerate(lines) if line.strip()), len(lines))
+            boxes = [[n-skipped, *coords] for n, *coords in result.pop("lineBoxes", [])
+                     if skipped < n <= len(lines) and lines[n-1].strip()]
+            if boxes:
+                result["lineBoxes"] = boxes
+            text = "\n".join(lines).strip()
         # A visible gap preserves adjacent prose and never joins operands.
         text = INVALID_TEXT.sub("\ufffd", text)
         try:

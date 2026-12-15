@@ -215,6 +215,8 @@ if ($problem) {
         echo html_writer::div(s($turn['question']), 'mp-question', ['dir' => 'auto']);
         echo html_writer::div(s($turn['answer'] ?: match ($turn['notice'] ?? '') {
                 'scan_needs_review' => $t['scanneedsreview'],
+                'provider_unavailable' => $t['providerunavailable'],
+                'provider_quota' => $t['providerquota'],
                 'verified_excerpt_only' => $t['verifiedexcerptonly'],
                 default => $t['unknown'],
             }), 'mp-answer', ['dir' => 'auto']);
