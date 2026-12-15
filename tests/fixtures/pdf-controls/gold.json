@@ -1,0 +1,31 @@
+{
+  "purpose": "Synthetic development controls. Never use as held-out educational questions.",
+  "rights": "Original synthetic text and figures created for the local audit.",
+  "pages": [
+    {
+      "page": 1,
+      "expected": "عدسی آبی در ایستگاه شمالی نصب شده است."
+    },
+    {
+      "page": 2,
+      "expected": "فاصله کانونی عدسی برابر با ۴۷ سانتی‌متر است."
+    },
+    {
+      "page": 3,
+      "expected": "نمونه قرمز در آزمایش استفاده نشد."
+    }
+  ],
+  "table": {
+    "north": "۱۷ دقیقه",
+    "south": "۲۹ دقیقه"
+  },
+  "formula": "T = 2π / ω",
+  "v2_change": "۴۷ → ۵۳",
+  "mixed_pages": [
+    "native",
+    "image-only",
+    "blank"
+  ],
+  "long_pages": 240,
+  "long_anchor_template": "OBS-{page:03d}"
+}

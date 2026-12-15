@@ -20,6 +20,7 @@ services:
       target: runtime
       args:
         MOODLE_PLUS_PREFIX: ${MOODLE_PLUS_PREFIX:?Set the course workspace path}
+        NEXT_PUBLIC_MOODLE_PLUS_PDF_STREAM: ${NEXT_PUBLIC_MOODLE_PLUS_PDF_STREAM:-0}
     environment:
       CORS_ORIGINS: ${MOODLE_PLUS_ORIGIN:?Set the public Moodle origin}
       OPEN_NOTEBOOK_PASSWORD: ${OPEN_NOTEBOOK_PASSWORD:?Set the course API password}

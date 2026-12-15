@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs';
 import { Readable, Writable } from 'node:stream';
 import { prepareManagedInputs, validateTransformationRequest } from '../gateway/moodle-transformations.mjs';
 
+// This fixture covers the inline formatter. The streaming route has its own real-file test.
+process.env.MOODLE_PLUS_PDF_STREAM = '0';
 const file = readFileSync(process.argv[2]);
 const manifest = JSON.parse(readFileSync(0, 'utf8'));
 const notebook = 'notebook:book';

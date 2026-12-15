@@ -88,7 +88,11 @@ foreach ($report['results'] as $row) {
     if (!$response) {
         echo html_writer::div(s($t('withdrawn')), 'mp-answer text-muted', ['dir' => 'auto']);
     } else {
-        echo html_writer::div(s($response['answer'] ?: $labels['unknown']), 'mp-answer', ['dir' => 'auto']);
+        echo html_writer::div(s($response['answer'] ?: match ($response['notice'] ?? '') {
+                'scan_needs_review' => $labels['scanneedsreview'],
+                'verified_excerpt_only' => $labels['verifiedexcerptonly'],
+                default => $labels['unknown'],
+            }), 'mp-answer', ['dir' => 'auto']);
         echo citation_view::render($response['citations'], $row['scope'], $labels);
         if ($turn->feedbackrating !== null) {
             $rating = (int)$turn->feedbackrating === 1 ? $labels['helpful'] : $labels['unhelpful'];

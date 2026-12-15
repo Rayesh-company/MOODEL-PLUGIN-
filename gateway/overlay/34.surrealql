@@ -1,0 +1,13 @@
+DEFINE TABLE IF NOT EXISTS moodle_embedding_stage SCHEMALESS;
+DEFINE INDEX IF NOT EXISTS idx_moodle_embedding_stage_generation ON moodle_embedding_stage FIELDS generation;
+DEFINE INDEX IF NOT EXISTS idx_moodle_embedding_stage_source ON moodle_embedding_stage FIELDS source;
+DEFINE INDEX IF NOT EXISTS idx_moodle_embedding_stage_created ON moodle_embedding_stage FIELDS created;
+
+DEFINE FIELD IF NOT EXISTS embedding_generation ON source TYPE option<string>;
+DEFINE EVENT IF NOT EXISTS moodle_embedding_stage_delete ON source WHEN $after = NONE THEN {
+    DELETE moodle_embedding_stage WHERE source = $before.id RETURN NONE;
+};
+DEFINE EVENT IF NOT EXISTS moodle_embedding_text_changed ON source
+    WHEN $event = "UPDATE" AND $before.full_text != $after.full_text THEN {
+    DELETE source_embedding WHERE source = $after.id RETURN NONE;
+};

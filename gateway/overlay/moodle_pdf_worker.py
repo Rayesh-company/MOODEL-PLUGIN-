@@ -1,10 +1,14 @@
 """Extract exact page text in a disposable process using the pinned PDFium binding."""
 
+import argparse
+import ctypes
+import io
 import json
 import math
 import re
 import sys
 from contextlib import closing
+from pathlib import Path
 
 import pypdfium2 as pdfium
 from pypdfium2 import raw
@@ -13,6 +17,93 @@ from pypdfium2 import raw
 MAX_BYTES = 12 * 1024 * 1024
 MAX_PAGES = 100
 MAX_TEXT_BYTES = 256 * 1024
+RANGED_MAX_BYTES = 100 * 1024 * 1024
+RANGED_MAX_PAGES = 500
+PAGES_PER_RANGE = 16
+
+INVALID_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd\ufffe\uffff]")
+# Legacy Type 1 glyph names verified against their rendered shapes. The PDF
+# supplies the glyph name for each code through its own Encoding Differences.
+MATH_PI_GLYPHS = {
+    "MathematicalPi-One": {
+        "H11001": "+", "H11005": "=", "H11017": "≦", "H11022": ">",
+        "H11271": "≫", "H11349": "≤", "H11350": "≥", "HS11350": "≱",
+        "H9001": "A", "H9004": "Δ", "H9024": "Ω", "H9251": "α", "H9252": "β", "H9262": "μ",
+    },
+    "MathematicalPi-Three": {"H11061": "≅", "H20648": "∥"},
+    "MathematicalPi-Four": {"H11549": "=", "H11557": "∞"},
+    "MathematicalPi-Six": {"H11018": ":"},
+}
+
+
+def page_font_encodings(content):
+    """Read Type 1 glyph names without relying on fixed document-specific codepoints."""
+    from pdfminer.encodingdb import name2unicode
+    from pdfminer.pdfpage import PDFPage
+    from pdfminer.pdftypes import resolve1
+    from pdfminer.psparser import literal_name
+
+    stream = content.open("rb") if isinstance(content, Path) else io.BytesIO(content)
+    with stream:
+        yield from read_font_encodings(stream, PDFPage, name2unicode, resolve1, literal_name)
+
+
+def read_font_encodings(stream, pdf_page, name2unicode, resolve1, literal_name):
+    for page in pdf_page.get_pages(stream):
+        encodings = {}
+        for reference in resolve1(page.resources.get("Font", {})).values():
+            font = resolve1(reference)
+            if not font.get("Subtype") or literal_name(font["Subtype"]) != "Type1" or not font.get("BaseFont"):
+                continue
+            name = literal_name(font["BaseFont"]).split("+")[-1]
+            encoding = resolve1(font.get("Encoding"))
+            values = {}
+            code = 0
+            for entry in resolve1(encoding.get("Differences", [])) if isinstance(encoding, dict) else ():
+                if isinstance(entry, int):
+                    code = entry
+                    continue
+                glyph = literal_name(entry)
+                value = MATH_PI_GLYPHS.get(name, {}).get(glyph)
+                if value is None:
+                    try:
+                        value = name2unicode(glyph)
+                    except (KeyError, ValueError):
+                        pass
+                if value and not INVALID_TEXT.search(value):
+                    values[code] = value
+                code += 1
+            encodings.setdefault(name, []).append(values)
+        yield encodings
+
+
+def repair_control_glyphs(layer, text, encodings):
+    if not INVALID_TEXT.search(text):
+        return text
+    # Compare offsets after ignoring PDFium's generated CR/LF characters.
+    # An unaligned text layer must remain untouched until damage is marked below.
+    indexes = [i for i in range(layer.count_chars())
+               if raw.FPDFText_GetUnicode(layer.raw, i) not in (10, 13)]
+    positions = [i for i, char in enumerate(text) if char not in "\r\n"]
+    if len(positions) != len(indexes):
+        return text
+    result = list(text)
+    for position, index in zip(positions, indexes):
+        char = text[position]
+        if not INVALID_TEXT.fullmatch(char):
+            continue
+        if raw.FPDFText_GetUnicode(layer.raw, index) != ord(char):
+            continue
+        if raw.FPDFText_IsHyphen(layer.raw, index) == 1:
+            result[position] = "-" if text[position+1:position+2] in ("\r", "\n") else ""
+            continue
+        font_name = ctypes.create_string_buffer(256)
+        raw.FPDFText_GetFontInfo(layer.raw, index, font_name, len(font_name), None)
+        mapped = {mapping.get(ord(char)) for mapping in encodings.get(
+            font_name.value.decode("utf-8", "replace").split("+")[-1], [])}
+        if len(mapped) == 1 and None not in mapped:
+            result[position] = mapped.pop()
+    return "".join(result)
 
 
 def emit(value):
@@ -65,10 +156,24 @@ def rtl_order(units, layer):
     for match in re.finditer(r"ال(?=[\u0621-\u064a\u0671-\u06d3])", units):
         i = match.start()
         left, bottom, right, top = box = layer.get_charbox(i)
+        second = layer.get_charbox(i + 1)
         following = layer.get_charbox(i + 2)
-        # A single lam-alef ligature, followed by another letter to its left.
-        # Ordinary separately positioned alef and lam must stay in order.
-        if (box == layer.get_charbox(i + 1) and right > left and top > bottom
+        # PDFium can assign the ligature's two letters to identical boxes, or
+        # split that box into adjacent halves ordered left to right. In the
+        # latter case both surrounding RTL letters must confirm the order.
+        split = False
+        if i and re.fullmatch(r"[\u0621-\u064a\u0671-\u06d3]", units[i - 1]):
+            following_center = (following[0] + following[2]) / 2
+            preceding = layer.get_charbox(i - 1)
+            preceding_center = (preceding[0] + preceding[2]) / 2
+            tolerance = max(.01, (right - left) * .03)
+            split = (second[0] > left and second[2] > right
+                     and abs(right - second[0]) <= tolerance
+                     and abs((right - left) - (second[2] - second[0])) <= tolerance
+                     and abs(bottom - second[1]) <= tolerance and abs(top - second[3]) <= tolerance
+                     and following_center < left and preceding_center > second[2]
+                     and bottom < (preceding[1] + preceding[3]) / 2 < top)
+        if ((box == second or split) and right > left and top > bottom
                 and following[0] < left and bottom < (following[1] + following[3]) / 2 < top):
             edits.append((i, "ال", "لا"))
     # PDFium sometimes reports two closing parentheses around Latin labels
@@ -172,17 +277,21 @@ def native_text(page, layer):
     return fixed.decode("utf-16-le", "replace"), info
 
 
-def inspect_page(page):
+def inspect_page(page, encodings=None):
     with closing(page.get_textpage()) as layer:
         text, info = native_text(page, layer)
+        if encodings is not None:
+            text = repair_control_glyphs(layer, text, encodings)
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     if text:
         result = {"status": "readable", **info}
-        damaged = "\ufffd" in text
-        if damaged:
+        damaged = bool(INVALID_TEXT.search(text))
+        if "\ufffd" in text:
             result.pop("lineBoxes", None)
-            # Do not splice the halves of a damaged number or equation together.
+            # An invalid UTF-16 sequence can hide part of a number.
             text = "\n".join("" if "\ufffd" in line else line for line in text.split("\n")).strip()
+        # A visible gap preserves adjacent prose and never joins operands.
+        text = INVALID_TEXT.sub("\ufffd", text)
         if damaged or next(page.get_objects(filter=(raw.FPDF_PAGEOBJ_IMAGE,)), None) is not None:
             result.update(status="unprocessed", reason="ocr-required")
         if text:
@@ -198,8 +307,13 @@ def inspect_page(page):
     return {"status": "blank"} if blank else {"status": "unprocessed", "reason": "ocr-required"}
 
 
-def prepare(content):
-    if len(content) > MAX_BYTES:
+def prepare(content, page_range=None, inventory=False):
+    """Emit the legacy manifest or a bounded range of the original pages."""
+    bounded = page_range or inventory
+    byte_limit = RANGED_MAX_BYTES if bounded else MAX_BYTES
+    page_limit = RANGED_MAX_PAGES if bounded else MAX_PAGES
+    size = content.stat().st_size if isinstance(content, Path) else len(content)
+    if size > byte_limit:
         emit({"issue": "file-limit"})
         return
     try:
@@ -210,19 +324,37 @@ def prepare(content):
 
     with closing(document):
         total = len(document)
-        if total > MAX_PAGES:
+        if total > page_limit:
             emit({"issue": "page-limit", "pageCount": total})
             return
         if not total:
             emit({"issue": "corrupt"})
             return
-        emit({"pageCount": total})
+        if inventory:
+            emit({"pageCount": total})
+            return
+        start, end = page_range or (1, total)
+        if not 1 <= start <= end <= total or (page_range and end - start >= PAGES_PER_RANGE):
+            emit({"issue": "range-limit", "pageCount": total})
+            return
+        header = {"pageCount": total}
+        if page_range:
+            header.update(firstPage=start, lastPage=end)
+        emit(header)
         remaining = MAX_TEXT_BYTES
         location_budget = 2 * 1024 * 1024
-        for number in range(1, total + 1):
+        encodings = page_font_encodings(content)
+        for number in range(1, end + 1):
+            try:
+                fonts = next(encodings, {})
+            except Exception:
+                # Malformed font metadata cannot take down PDFium extraction.
+                fonts = {}
+            if number < start:
+                continue
             try:
                 with closing(document[number - 1]) as page:
-                    result = inspect_page(page)
+                    result = inspect_page(page, fonts)
             except (pdfium.PdfiumError, ValueError, UnicodeError):
                 result = {"status": "unreadable", "reason": "page-error"}
             length = len(result.get("text", "").encode("utf-8"))
@@ -241,4 +373,11 @@ def prepare(content):
 
 
 if __name__ == "__main__":
-    prepare(sys.stdin.buffer.read(MAX_BYTES + 1))
+    cli = argparse.ArgumentParser(description="Extract page evidence from a bounded PDF.")
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--pages", nargs=2, type=int, metavar=("FIRST", "LAST"))
+    mode.add_argument("--inventory", action="store_true")
+    cli.add_argument("--file", type=Path, help="Local verified file in the API's temporary directory")
+    options = cli.parse_args()
+    limit = RANGED_MAX_BYTES if options.pages or options.inventory else MAX_BYTES
+    prepare(options.file or sys.stdin.buffer.read(limit + 1), options.pages, options.inventory)

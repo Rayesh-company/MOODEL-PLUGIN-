@@ -30,13 +30,26 @@ final class conversation_history {
         $DB->insert_record(self::TABLE, $row);
     }
 
+    /** Bind dialogue to the instructor's transcript as well as the original file. */
+    private static function materials(array $scope): array {
+        $versions = [];
+        foreach ($scope as $key => $source) {
+            $versions[$key] = empty($source['reviewed']) ? $source['revision'] : hash(
+                'sha256', json_encode([$source['revision'], $source['reviewed']], JSON_THROW_ON_ERROR));
+        }
+        ksort($versions);
+        return $versions;
+    }
+
     /** Encode a turn and the exact source selection it used, for either learner history or a preview. */
     public static function record(string $question, array $response, array $scope): stdClass {
         return (object)[
             'question' => $question,
             'status' => $response['answer'] === '' ? 'abstain' : 'grounded', 'mode' => 'explain',
             'citationsjson' => json_encode($response['citations'], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
-            'answerjson' => json_encode(['answer' => $response['answer'], 'scope' => array_column($scope, 'revision', 'key')],
+            'answerjson' => json_encode(['answer' => $response['answer'], 'scope' => self::materials($scope),
+                'notice' => in_array($response['notice'] ?? '', ['scan_needs_review', 'verified_excerpt_only'], true)
+                    ? $response['notice'] : null],
                 JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
         ];
     }
@@ -44,8 +57,9 @@ final class conversation_history {
     /** Invalidate old answers if any material supplied to that turn was withdrawn. */
     public static function replay(stdClass $row, array $scope): ?array {
         $saved = json_decode($row->answerjson, true, flags: JSON_THROW_ON_ERROR);
+        $material = self::materials($scope);
         foreach ($saved['scope'] as $key => $revision) {
-            if (($scope[$key]['revision'] ?? null) !== $revision) {
+            if (($material[$key] ?? null) !== $revision) {
                 return null;
             }
         }
@@ -57,7 +71,7 @@ final class conversation_history {
         }
         ksort($saved['scope']);
         return ['question' => $row->question, 'answer' => $saved['answer'], 'citations' => $citations,
-            'materials' => $saved['scope'], 'timecreated' => (int)($row->timecreated ?? 0)];
+            'materials' => $saved['scope'], 'notice' => $saved['notice'] ?? null, 'timecreated' => (int)($row->timecreated ?? 0)];
     }
 
     public static function format_turn(stdClass $row, array $scope): ?array {
@@ -115,8 +129,7 @@ final class conversation_history {
 
     /** Never carry earlier material across a change or an inaccessible turn. */
     public static function context(array $history, array $scope): array {
-        $materials = array_column($scope, 'revision', 'key');
-        ksort($materials);
+        $materials = self::materials($scope);
         $context = [];
         foreach (array_reverse($history) as $turn) {
             if (!empty($turn['gapafter']) || $turn['materials'] !== $materials) {

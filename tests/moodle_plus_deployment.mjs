@@ -14,10 +14,10 @@ assert.equal(new URL(origin).hostname, '127.0.0.1');
 assert.match(container, /^moodleplus-/);
 const base = `${origin}/moodle-plus/courses/${course}/api`;
 const files = action => `${origin}/local/aiquizgen/moodleplus_files.php?courseid=${course}&action=${action}`;
-const maxPdfBytes = 12 * 1024 * 1024;
+const maxPdfBytes = (process.env.MOODLE_PLUS_PDF_STREAM === '1' ? 100 : 12) * 1024 * 1024;
 const maxMediaBytes = 64 * 1024 * 1024;
 const maximumDuration = 30 * 60 * 1000;
-const maxPages = 100;
+const maxPages = 500;
 const round = value => Math.round(value * 10) / 10;
 
 function fixture(mode, type, input) {
@@ -259,7 +259,7 @@ try {
   await pdf('over-bytes.pdf', [413]);
   const excessivePages = await pdf('over-pages.pdf');
   assert.equal(excessivePages.issue, 'page-limit');
-  assert.equal(excessivePages.pageCount, 101);
+  assert.equal(excessivePages.pageCount, maxPages + 1);
   await media('prepare', 'over-bytes.wav', [413]);
   await media('prepare', 'over-duration.wav', [202]);
   const excessiveDuration = await waitForMedia('over-duration.wav');

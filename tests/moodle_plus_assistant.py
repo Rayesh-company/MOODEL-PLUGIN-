@@ -3,6 +3,8 @@ import hashlib
 import json
 import os
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -185,7 +187,7 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         }]}))
         model.ainvoke.side_effect = [
             draft, self.review_audit({1: "supported"}),
-            draft,
+            draft, draft,
         ]
         with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": source}), \
                 patch("api.moodle_assistant_api.provision_langchain_model", return_value=model):
@@ -193,7 +195,7 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("پوشش داده نشد", result["answer"])
         self.assertIn("این قسمت نخست درس را معرفی می‌کند.", result["answer"])
         self.assertEqual(len(result["citations"]), 1)
-        self.assertEqual(len(result["usage"]), 3)
+        self.assertEqual(len(result["usage"]), 4)
         second = json.loads(model.ainvoke.await_args_list[2].args[0][1].content)
         self.assertEqual(second["missing_review_groups"], [2, 3, 4, 5])
 
@@ -241,7 +243,7 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result["citations"]), 4)
         self.assertIn("پوشش داده نشد", result["answer"])
         self.assertNotIn("گروه شماره 2", result["answer"])
-        self.assertEqual(len(result["usage"]), 4)
+        self.assertEqual(len(result["usage"]), 6)
 
     async def test_retry_can_replace_one_rejected_point_without_regenerating_checked_points(self):
         source = self.review_source()
@@ -382,6 +384,9 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         return dict(self.source, pages=pages)
 
     def setUp(self):
+        store = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.object(retrieval, "VECTOR_STORE", Path(store) / "vectors.sqlite3"))
+        self.enterContext(patch.object(retrieval, "_vectors", retrieval.OrderedDict()))
         # Tests may use the deployed export for imports. Stub the provider even if a route regresses.
         self.enterContext(patch.object(retrieval.model_manager, "get_defaults", return_value=None))
         self.enterContext(patch("api.moodle_assistant_api.provision_langchain_model",
@@ -404,7 +409,7 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         for revision, expected in ((self.source["revision"], True), ("0"*64, False)):
             self.request.history = Request.model_validate({
                 **self.request.model_dump(), "history": [
-                    {"question": "خلاصه درس", "answer": "تنظیم‌کننده زنری خروجی را ثابت می‌کند.",
+                    {"question": "خلاصه درس", "answer": "دیود زنر خروجی را ثابت می‌کند.",
                      "citations": [{"key": "source:weather", "revision": revision, "page": 4,
                                     "paragraph": 1, "quote": quote}]},
                     {"question": "توضیح بده", "answer": ""},
@@ -428,6 +433,30 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(context["passages"], {"1": self.text})
         self.assertEqual(context["history"][0]["answer"], "بارش باران")
         self.assertEqual(result["citations"][0]["key"], "source:weather")
+
+    async def test_adaptive_material_is_labeled_and_respects_source_only(self):
+        model = AsyncMock()
+        model.ainvoke.return_value = AIMessage(content=json.dumps({
+            "answer": "باران‌سنج بارش را اندازه می‌گیرد.",
+            "citations": [{"passage": 1, "quote": "باران‌سنج"}],
+            "supplement": [{"kind": "example", "text": "دو ظرف یکسان را در دو محل قرار دهید."}],
+        }, ensure_ascii=False))
+        self.request.answer_policy = "adaptive"
+        self.request.language = "fa"
+        self.request.question = "یک مثال دربارهٔ باران‌سنج بگو."
+        with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": self.source}), \
+                patch("api.moodle_assistant_api.provision_langchain_model", return_value=model):
+            result = await ask(self.request)
+            self.assertIn("مثال فرضی", result["answer"])
+            self.assertEqual(len(result["citations"]), 1)
+            for restricted in (
+                self.request.model_copy(update={"question": "فقط طبق جزوه توضیح بده."}),
+                self.request.model_copy(update={"instructions": "Only use the handout."}),
+                self.request.model_copy(update={"answer_policy": "source_only"}),
+            ):
+                answer = await ask(restricted)
+                self.assertNotIn("مثال فرضی", answer["answer"])
+                self.assertEqual(answer["citations"], result["citations"])
 
     def test_partial_text_and_location_mapping(self):
         pages = [
@@ -475,9 +504,195 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome["usage"], [{"kind": "chat", "input": 130, "output": 14},
                                             {"kind": "chat", "input": 138, "output": 24}])
 
+    async def test_page_answer_is_retried_when_two_examples_are_conflated(self):
+        quote = "In Fig. 2.119, Z2 will turn on when the input reaches 20 V."
+        different = "In Fig. 2.115 the fixed output is 20 V for input from 23.67 V to 36.87 V."
+        self.source["pages"] = [{"number": 4, "status": "readable", "text": different + "\n\n" + quote}]
+        self.request.question = "در صفحه ۴، در ۲۰ ولت چه رخ می‌دهد؟"
+        model = AsyncMock()
+        seen = []
+        async def answer(payload, **_):
+            context = json.loads(payload[1].content)
+            if "requested_page_passages" in context:
+                self.assertEqual(context["requested_page_passages"], [different, quote])
+                seen.append(context["answer"])
+                return AIMessage(content=json.dumps({"status": "ambiguous" if len(seen) == 1 else "supported"}))
+            if "answer_review" in context:
+                return AIMessage(content=json.dumps({
+                    "answer": "در ورودی ۲۰ ولت، Z2 روشن می‌شود.", "citations": [{"passage": 2, "quote": quote}]}))
+            return AIMessage(content=json.dumps({
+                "answer": "در ۲۰ ولت روشن نمی‌شود.", "citations": [{"passage": 1, "quote": different}]}))
+        model.ainvoke.side_effect = answer
+        with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": self.source}), \
+                patch("api.moodle_assistant_api.provision_langchain_model", return_value=model):
+            result = await ask(self.request)
+        self.assertIn("Z2 روشن", result["answer"])
+        self.assertEqual(result["citations"][0]["quote"], quote)
+        self.assertEqual(len(result["usage"]), 4)
+
+    async def test_explicit_figure_uses_the_matching_case_on_the_requested_page(self):
+        target = "In Fig. 2.119, Z2 will turn on when the input reaches 20 V."
+        wrong_case = "In Fig. 2.115, the output is fixed at 20 V when the input reaches 23.67 V."
+        self.source["pages"] = [{"number": 4, "status": "readable", "text": wrong_case + "\n\n" + target},
+                                {"number": 5, "status": "readable", "text": target}]
+        self.request.question = "در صفحهٔ ۴، در شکل ۲٫۱۱۹ چه اتفاقی می‌افتد؟"
+        with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": self.source}):
+            evidence = await passages(self.request)
+        self.assertEqual([(p["page"], p["text"]) for p in evidence.parts], [(4, target)])
+
+    async def test_figure_answer_must_cite_the_component_and_its_action(self):
+        condition = "The input and output duplicate each other until the input reaches 20 V."
+        event = "Z2 will then turn on."
+        evidence = f"Figure 2.119. {condition} {event}"
+        self.source["pages"] = [{"number": 4, "status": "readable", "text": evidence}]
+        self.request.question = "در صفحه ۴، شکل ۲٫۱۱۹، در ۲۰ ولت چه رخ می‌دهد؟"
+        model = AsyncMock()
+
+        async def answer(payload, **_):
+            context = json.loads(payload[1].content)
+            if "requested_page_passages" in context:
+                self.assertEqual(context["citations"], [f"{condition} {event}"])
+                return AIMessage(content='{"status":"supported"}')
+            citation = {"passage": 1, "quote": condition}
+            if "answer_review" in context:
+                options = context["excerpt_options"]["1"]
+                citation = {"passage": 1, "excerpt": options.index(f"{condition} {event}") + 1}
+            return AIMessage(content=json.dumps({"answer": "در ورودی ۲۰ ولت، Z2 روشن می‌شود.",
+                                                 "citations": [citation]}))
+
+        model.ainvoke.side_effect = answer
+        with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": self.source}), \
+                patch("api.moodle_assistant_api.provision_langchain_model", return_value=model):
+            result = await ask(self.request)
+        self.assertEqual([cite["quote"] for cite in result["citations"]], [f"{condition} {event}"])
+        self.assertEqual(len(result["usage"]), 3)
+
+    async def test_prepared_pdf_requires_exact_notebook_source_and_revision(self):
+        from api.moodle_assistant_api import PdfStatusRequest, pdf_status
+        document = {"key": "file:42", "kind": "prepared_pdf", "revision": "a" * 40}
+        request = Request(notebook="notebook:book", question="What unit is mentioned?", documents=[document])
+        page = {"number": 170, "status": "readable", "text": "The grade of this device is measured in volts."}
+        allowed = ("notebook:book", "file:42", "a" * 40)
+
+        def checkpoint(notebook, key, revision, status_only=False):
+            return (True if status_only else {"pages": [page]}) if (notebook, key, revision) == allowed else None
+
+        with patch("api.moodle_assistant_api.attachment_checkpoint", side_effect=checkpoint):
+            result = await passages(request)
+            self.assertEqual([(p["page"], p["text"]) for p in result.parts], [(170, page["text"])])
+            status = await pdf_status(PdfStatusRequest(notebook=request.notebook, documents=[document]))
+            self.assertEqual(status["ready"], [document["key"]])
+            for update in ({"notebook": "notebook:other"}, {"documents": [
+                    request.documents[0].model_copy(update={"revision": "b" * 40})]}):
+                with self.assertRaises(HTTPException) as error:
+                    await passages(request.model_copy(update=update))
+                self.assertEqual(error.exception.status_code, 409)
+
+    async def test_scan_requires_review_before_excerpts_are_used(self):
+        document = {"key": "file:42", "kind": "prepared_pdf", "revision": "a" * 40}
+        request = Request(notebook="notebook:book", question="What unit is mentioned?", documents=[document])
+        page = {"number": 2, "status": "unprocessed", "reason": "ocr-required"}
+        with patch("api.moodle_assistant_api.attachment_checkpoint", return_value={"pages": [page]}):
+            missing = await ask(request)
+            self.assertEqual(missing["notice"], "scan_needs_review")
+            self.assertFalse(missing["citations"])
+            self.assertFalse(missing["usage"])
+            request = Request.model_validate({**request.model_dump(), "documents": [
+                {**document, "reviewed": [{"page": 2, "text": "The original says the unit is volts."}]}]})
+            evidence = await passages(request)
+            result = verify('{"answer":"Volts","citations":[{"passage":1,"quote":"unit is volts"}]}', evidence.parts)
+            self.assertEqual(result["citations"], [{"key": "file:42", "page": 2, "paragraph": 1,
+                "quote": "unit is volts", "reviewed": True, "partial": True}])
+
+    async def test_multisource_review_samples_each_readable_document(self):
+        digest = "d" * 40
+        docs = [
+            {"key": f"file:{n}", "kind": "prepared_pdf", "revision": digest} for n in (1, 2, 3)
+        ]
+        request = Request(notebook="notebook:book", question="مهم‌ترین نکته‌های درس را برای مرور کوتاه خلاصه کن.",
+                          documents=docs)
+        def cache(_, key, revision):
+            return {"pages": [{"number": 1, "status": "unprocessed", "reason": "ocr-required"}]} if key == "file:3" else {
+                "pages": [{"number": 1, "status": "readable", "text": "Overview of " + key}]}
+        with patch("api.moodle_assistant_api.attachment_checkpoint", side_effect=cache):
+            evidence = await passages(request)
+        self.assertTrue(evidence.missing_sources)
+        self.assertEqual(len(evidence.review_groups), 2)
+        self.assertEqual([p["key"] for p in evidence.parts], ["file:1", "file:2"])
+
+    async def test_large_cross_language_search_preserves_an_otherwise_skipped_passage(self):
+        parts = [{"key": "file:1", "page": (i // 3) + 1, "text": f"Laboratory example {i}"}
+                 for i in range(1300)]
+        missed = next(i for i in range(1300) if i not in retrieval.shortlist([0] * 1300))
+        target = parts[missed]
+        target["text"] = "The inductive sample uses a tungsten wire."
+        async def semantic(book, question, previous, values, usage):
+            self.assertLessEqual(len(values), retrieval.MAX_CANDIDATES)
+            return [1 if target["text"] in group else 0 for group in values]
+        with patch.object(retrieval, "semantic_scores", side_effect=semantic):
+            picked = await retrieval.rank_passages("notebook:test", "سیم نمونه از چیست؟", "", parts)
+        self.assertIn(target, picked)
+
+    async def test_failed_answer_still_exposes_an_attested_followup_excerpt(self):
+        quote = "The galvanometer measures current."
+        self.source["text"] = quote
+        request = Request(notebook="notebook:book", question="گالوانومتر را بیشتر توضیح بده.",
+                          documents=self.request.documents, history=[{"question": "خلاصه", "answer": "گالوانومتر",
+                          "citations": [{"key": "source:weather", "revision": self.source["revision"],
+                                         "page": 0, "paragraph": 1, "quote": quote}]}])
+        model = AsyncMock()
+        model.ainvoke.return_value = AIMessage(content="No parsable model response.")
+        with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": self.source}), \
+                patch("api.moodle_assistant_api.provision_langchain_model", return_value=model):
+            result = await ask(request)
+        self.assertEqual(result["notice"], "verified_excerpt_only")
+        self.assertEqual(result["answer"], "")
+        self.assertEqual(result["citations"][0]["quote"], quote)
+        self.assertEqual(len(result["usage"]), 2)
+
+    async def test_provider_timeout_can_show_checked_excerpts_for_the_requested_scan_page(self):
+        quote = "Forward bias gives the junction low resistance."
+        document = {"key": "file:42", "kind": "prepared_pdf", "revision": "a" * 40,
+                    "reviewed": [{"page": 2, "text": quote}]}
+        request = Request(notebook="notebook:book", question="What is the junction resistance on page 2?",
+                          documents=[document])
+        page = {"number": 2, "status": "unprocessed", "reason": "ocr-required"}
+        model = AsyncMock()
+        model.ainvoke.side_effect = TimeoutError
+        with patch("api.moodle_assistant_api.attachment_checkpoint", return_value={"pages": [page]}), \
+                patch("api.moodle_assistant_api.provision_langchain_model", return_value=model):
+            result = await ask(request)
+            for unrelated in ("What is the battery voltage on page 2?", "What is the junction resistance on page 3?"):
+                with self.assertRaises(HTTPException) as error:
+                    await ask(request.model_copy(update={"question": unrelated}))
+                self.assertEqual(error.exception.status_code, 504)
+        self.assertEqual(result["notice"], "verified_excerpt_only")
+        self.assertEqual(result["answer"], "")
+        self.assertEqual([p["quote"] for p in result["citations"]], [quote])
+        self.assertTrue(result["citations"][0]["reviewed"])
+
+    async def test_invalid_quote_can_recover_with_a_verified_excerpt(self):
+        quote = "A stable regulator maintains the output within its operating range."
+        self.source["text"] = quote
+        model = AsyncMock()
+        async def answer(payload):
+            context = json.loads(payload[1].content)
+            if "excerpt_options" in context:
+                self.assertEqual(context["excerpt_options"], {"1": [quote]})
+                return AIMessage(content='{"answer":"The output is stable within that range.",'
+                                         '"citations":[{"passage":1,"excerpt":1}]}')
+            return AIMessage(content='{"answer":"Stable output.","citations":[{"passage":1,"quote":"bad"}]}')
+        model.ainvoke.side_effect = answer
+        with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": self.source}), \
+                patch("api.moodle_assistant_api.provision_langchain_model", return_value=model):
+            result = await ask(self.request)
+        self.assertEqual(result["citations"][0]["quote"], quote)
+        self.assertEqual(model.ainvoke.await_count, 2)
+
     def test_citations_checked_before_release(self):
         parts = [{"text": self.text, "key": "source:weather", "paragraph": 1, "page": 0}]
-        for ref in ({"passage": 1, "quote": "اختراع"}, {"passage": 2, "quote": "بارش"}):
+        for ref in ({"passage": 1, "quote": "اختراع"}, {"passage": 2, "quote": "بارش"},
+                    {"passage": 1, "excerpt": 1}):
             with self.assertRaises(ValueError):
                 verify(json.dumps({"answer": "test", "citations": [ref]}), parts)
         self.assertEqual(verify('{"answer":"unsupported","citations":[]}', parts)["answer"], "")
@@ -499,6 +714,7 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(retrieval.model_manager, "get_defaults", return_value=defaults), \
                 patch.object(retrieval.model_manager, "get_model", return_value=model):
             result = await retrieval.rank_passages(notebook, "نشانه شروع نوبت کاری چیست؟", "", lesson + [target])
+            retrieval._vectors.clear()  # Simulate another worker with only the persistent cache.
             again = await retrieval.rank_passages(notebook, "نوبت اول چطور اعلام می‌شد؟", "", lesson + [target])
         self.assertEqual(result[0], target)
         self.assertEqual(again[0], target)

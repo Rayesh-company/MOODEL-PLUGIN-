@@ -1,0 +1,4 @@
+REMOVE EVENT IF EXISTS moodle_embedding_stage_delete ON source;
+REMOVE EVENT IF EXISTS moodle_embedding_text_changed ON source;
+REMOVE FIELD IF EXISTS embedding_generation ON source;
+REMOVE TABLE IF EXISTS moodle_embedding_stage;

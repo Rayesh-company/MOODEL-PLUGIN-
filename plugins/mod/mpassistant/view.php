@@ -213,7 +213,11 @@ if ($problem) {
             echo html_writer::span('', '', ['id' => 'latest']);
         }
         echo html_writer::div(s($turn['question']), 'mp-question', ['dir' => 'auto']);
-        echo html_writer::div(s($turn['answer'] ?: $t['unknown']), 'mp-answer', ['dir' => 'auto']);
+        echo html_writer::div(s($turn['answer'] ?: match ($turn['notice'] ?? '') {
+                'scan_needs_review' => $t['scanneedsreview'],
+                'verified_excerpt_only' => $t['verifiedexcerptonly'],
+                default => $t['unknown'],
+            }), 'mp-answer', ['dir' => 'auto']);
         echo citation_view::learner_links($id, $turn, $scope, $t, $preview);
         if ($preview || $access['cm']->visible) {
             echo feedback::form($url, $thread, $turn, $t, $savedfeedback === $turn['id']);

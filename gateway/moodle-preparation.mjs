@@ -76,14 +76,14 @@ export async function readMoodle(dispatch, settings, course, req, signal, action
   return json(response, action === 'pdf' ? Math.ceil(maxPdfBytes / 3) * 4 + 16384 : maxUpstream, 502);
 }
 
-export async function readNotebook(dispatch, course, path, signal, payload, timeout = 600_000) {
+export async function readNotebook(dispatch, course, path, signal, payload, timeout = 600_000, maxResponseBytes = maxUpstream, requestHeaders = {}) {
   const response = await call(dispatch, course.api, path,
-    { authorization: `Bearer ${course.apiPassword}`, accept: 'application/json' }, payload, signal, timeout);
+    { ...requestHeaders, authorization: `Bearer ${course.apiPassword}`, accept: 'application/json' }, payload, signal, timeout);
   if (response.statusCode !== 200) {
     response.resume();
     throw new OperationError([404, 409, 413, 422, 503].includes(response.statusCode) ? response.statusCode : 502);
   }
-  return json(response, maxUpstream, 502);
+  return json(response, maxResponseBytes, 502);
 }
 
 export function sourceRevision(value) {

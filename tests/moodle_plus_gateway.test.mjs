@@ -101,6 +101,16 @@ test('student assistant transport is private and forwards only to the selected c
   assert.equal(calls.at(-1).url, '/api/moodle-internal/assistant/ask');
   assert.equal(calls.at(-1).headers['x-moodle-plus-secret'], undefined);
   assert.equal(calls.at(-1).headers.authorization, 'Bearer test-private-transport-3');
+  const streamed = path.replace(/ask$/, 'pdf-prepare');
+  const uploadHeaders = { ...headers, 'content-type': 'application/pdf', 'x-moodle-source-digest': 'a'.repeat(40),
+    'x-moodle-pdf-notebook': 'notebook:scoped', 'x-moodle-pdf-source': 'file:52' };
+  const upload = extra => fetch(gateway + streamed, { method: 'POST', headers: extra, body: '%PDF-1.4' });
+  assert.equal((await upload({ ...uploadHeaders, origin })).status, 403);
+  assert.equal((await upload({ ...uploadHeaders, cookie: 'session=student' })).status, 403);
+  assert.equal((await upload(uploadHeaders)).status, 200);
+  assert.equal(calls.at(-1).url, '/api/moodle-internal/pdf/prepare-stream?assistant_only=1');
+  assert.equal(calls.at(-1).headers['x-moodle-pdf-notebook'], 'notebook:scoped');
+  assert.equal(calls.at(-1).body, '%PDF-1.4');
 });
 
 test('isolates course requests and rechecks session access', async t => {

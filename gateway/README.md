@@ -87,3 +87,11 @@ node tests/moodle_plus_access.mjs http://127.0.0.1:18880 2 3 both
 ```
 
 The gateway's allowlist records the pinned Open Notebook API. It validates Moodle authority before proxying a listed operation, streams request and response bodies, and keeps Moodle session cookies out of Open Notebook. Each request is authorized again, including downloads and requests for job status. Long API requests repeat the Moodle check every five seconds while the request is open. The Moodle File integration will also need to recheck the contributing Moodle resources and the actor's current authorization when an asynchronous operation runs.
+
+### PDF and Assistant qualification
+
+Use the [PDF and Assistant regression plan](../docs/moodle-plus-assistant-pdf-regression.md) with the exported course application. Enable the teacher workspace stream with `MOODLE_PLUS_PDF_STREAM=1` on the gateway and `NEXT_PUBLIC_MOODLE_PLUS_PDF_STREAM=1` when building the workspace. Enable both on the same release. The teacher workspace and the private student transport can prepare authorized attachments up to 100 MiB and 500 pages within Moodle's configured limits. Confirm that the API request limit admits the same byte count. The legacy inline PDF route accepts up to 12 MiB.
+
+The course API data directory holds bounded SQLite caches for passage vectors and completed PDF ranges. Mount it as protected course data. Cache expiry runs during subsequent cache access. The private routes verify source identity and Moodle rechecks access before serving the manifest. The region reader and image-based retrieval require separate quality qualification.
+
+`MOODLE_PLUS_DB_QUERY_URL` is an optional repository transport override. The localhost pilot uses the database's loopback HTTP endpoint for individual queries during concurrent ingestion. The job worker continues using its configured SurrealDB queue endpoint. Use HTTPS for an HTTP database URL across hosts. Keep these endpoints private.

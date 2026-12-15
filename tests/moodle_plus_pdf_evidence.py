@@ -261,6 +261,15 @@ async def replay():
         assert index["sha256"] == digest
         direct = moodle_pdf.source_pages(doc.full_text, index)
         assert direct == pages
+        assert index["page_count"] == 94
+        assert moodle_pdf.source_pages(doc.full_text, {**index, "pages": json.loads(index["pages"])}) == pages
+        for tampered in ({**index, "page_count": 93}, {**index, "pages": index["pages"].replace("readable", "blank", 1)}):
+            try:
+                moodle_pdf.source_pages(doc.full_text, tampered)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("Tampered compact PDF index was accepted")
         assert all(page.get("lineBoxes") for page in pages)
         catalog = (await api.post("assistant/catalog", json={"notebook": BOOK})).json()["sources"]
         assert len(catalog) == 1 and set(catalog[0]) == {"key", "title", "revision"}

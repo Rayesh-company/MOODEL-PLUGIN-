@@ -9,6 +9,7 @@
 namespace mod_mpassistant;
 
 use local_aiquizgen\moodle_plus_files;
+use local_aiquizgen\moodle_plus_outputs;
 use moodle_exception;
 
 /** Server-owned source selection and revision checks for native Moodle activities. */
@@ -17,12 +18,12 @@ final class assistant {
         global $CFG;
         $gateway = get_config('mod_mpassistant', 'gateway');
         $key = $CFG->local_aiquizgen_gateway_secret ?? '';
-        if (!$gateway || !$key || !in_array($action, ['ask', 'catalog'], true)) {
+        if (!$gateway || !$key || !in_array($action, ['ask', 'catalog', 'pdf-status'], true)) {
             throw new moodle_exception('activityunavailable', 'mod_mpassistant');
         }
         $curl = curl_init(rtrim($gateway, '/') . '/moodle-plus/internal/assistant/' . $course . '/' . $action);
         curl_setopt_array($curl, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => $action === 'ask' ? 100 : 15,
+            CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => $action === 'ask' ? 130 : 15,
             CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP,
             CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Moodle-Plus-Secret: ' . $key],
             CURLOPT_POSTFIELDS => json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)]);
@@ -33,7 +34,9 @@ final class assistant {
         }
         if ($action === 'ask' && is_string($result) && in_array($status, [409, 422, 502, 504], true)) {
             $detail = json_decode($result, true, 16)['detail'] ?? null;
-            return ['failed' => true, 'usage' => is_array($detail) ? ($detail['usage'] ?? null) : null];
+            return ['failed' => true, 'usage' => is_array($detail) ? ($detail['usage'] ?? null) : null,
+                'missing_pdf' => $status === 409 && is_array($detail) && is_string($detail['missing_pdf'] ?? null)
+                    ? $detail['missing_pdf'] : null];
         }
         if (!is_string($result) || $status !== 200) {
             throw new moodle_exception('activityunavailable', 'mod_mpassistant');
@@ -56,13 +59,34 @@ final class assistant {
         }
         foreach ((new moodle_plus_files(get_course($course)))->references($book) as $file) {
             $pdf = $file['mimetype'] === 'application/pdf';
-            if (($pdf && $file['bytes'] <= 12582912) || ($file['mimetype'] === 'text/plain' && $file['bytes'] <= 262144)) {
+            if (($pdf && $file['bytes'] <= moodle_plus_outputs::MAX_STREAMED_PDF_BYTES) || ($file['mimetype'] === 'text/plain' && $file['bytes'] <= 262144)) {
                 $key = 'file:' . $file['id'];
                 $sources[$key] = ['key' => $key, 'title' => $file['filename'], 'revision' => $file['revision'],
                     'kind' => $pdf ? 'pdf' : 'text', 'id' => $file['id']];
             }
         }
         return $sources;
+    }
+
+    /** Parse a teacher-checked transcript without treating its text as HTML or instructions. */
+    public static function reviewed_passages(string $input): array {
+        $items = [];
+        foreach (preg_split('/\R/u', trim($input), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $line) {
+            if (count($items) >= 20 || !preg_match('/^\s*([0-9۰-۹٠-٩]{1,3})\s*\|\s*(\S.*)$/uD', $line, $match)) {
+                throw new \invalid_parameter_exception('Invalid reviewed PDF passage');
+            }
+            $digits = array_combine(preg_split('//u', '۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', -1, PREG_SPLIT_NO_EMPTY),
+                str_split('01234567890123456789'));
+            $page = (int)strtr($match[1], $digits);
+            $text = trim($match[2]);
+            if ($page < 1 || $page > moodle_plus_outputs::MAX_PDF_PAGES ||
+                    trim($text) === '' || \core_text::strlen($text) > 500 || str_contains($text, '�')) {
+                throw new \invalid_parameter_exception('Invalid reviewed PDF passage');
+            }
+            $items[] = ['page' => $page, 'text' => $text];
+        }
+        usort($items, static fn($a, $b) => $a['page'] <=> $b['page']);
+        return $items;
     }
 
     public static function blocked(array $access): bool {
@@ -146,13 +170,59 @@ final class assistant {
         return $file && $file->get_contenthash() === $source['revision'];
     }
 
+    /** Transfer only the revision already resolved for the current learner. */
+    private static function prepare_pdf(int $course, string $notebook, array $source, int $timeout): bool {
+        global $CFG;
+        $gateway = get_config('mod_mpassistant', 'gateway');
+        $secret = $CFG->local_aiquizgen_gateway_secret ?? '';
+        $file = $source['file'];
+        if (!$gateway || !$secret || !preg_match('/^file:[1-9]\d{0,18}$/D', $source['key'])
+                || !preg_match('/^notebook:[a-zA-Z0-9_-]{1,112}$/D', $notebook)
+                || $file->get_contenthash() !== $source['revision']
+                || $file->get_mimetype() !== 'application/pdf'
+                || $file->get_filesize() > moodle_plus_outputs::MAX_STREAMED_PDF_BYTES) {
+            throw new moodle_exception('activityunavailable', 'mod_mpassistant');
+        }
+        $input = $file->get_content_file_handle();
+        if (!is_resource($input)) {
+            throw new moodle_exception('activityunavailable', 'mod_mpassistant');
+        }
+        try {
+            $curl = curl_init(rtrim($gateway, '/') . '/moodle-plus/internal/assistant/' . $course . '/pdf-prepare');
+            curl_setopt_array($curl, [CURLOPT_UPLOAD => true, CURLOPT_CUSTOMREQUEST => 'POST', CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_INFILE => $input, CURLOPT_INFILESIZE => $file->get_filesize(),
+                CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_TIMEOUT => $timeout,
+                CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROTOCOLS => CURLPROTO_HTTPS | CURLPROTO_HTTP,
+                CURLOPT_HTTPHEADER => [
+                    'Content-Type: application/pdf', 'Expect:', 'X-Moodle-Plus-Secret: ' . $secret,
+                    'X-Moodle-Source-Digest: ' . $source['revision'],
+                    'X-Moodle-PDF-Notebook: ' . $notebook, 'X-Moodle-PDF-Source: ' . $source['key'],
+                ]]);
+            $result = curl_exec($curl);
+            $code = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+            if ($code === 503) {
+                return false;
+            }
+            if (!is_string($result) || $code !== 200 || empty(json_decode($result, true, 16)['prepared'])) {
+                throw new moodle_exception('activityunavailable', 'mod_mpassistant');
+            }
+            return true;
+        } finally {
+            fclose($input);
+        }
+    }
+
     public static function ask(array $access, array $scope, string $question, array $history): array {
         $instance = $access['instance'];
         $config = json_decode($instance->settingsjson, true, flags: JSON_THROW_ON_ERROR);
         $documents = [];
+        $pdfs = [];
         foreach ($scope as $source) {
-            $document = array_intersect_key($source, array_flip(['key', 'kind', 'revision']));
-            if (isset($source['file'])) {
+            $document = array_intersect_key($source, array_flip(['key', 'kind', 'revision', 'reviewed']));
+            if ($document['kind'] === 'pdf' && isset($source['file'])) {
+                $document['kind'] = 'prepared_pdf';
+                $pdfs[$source['key']] = $source;
+            } else if (isset($source['file'])) {
                 $document['data'] = base64_encode($source['file']->get_content());
             }
             $documents[] = $document;
@@ -161,13 +231,49 @@ final class assistant {
         $outcome = 'failed';
         $reported = null;
         try {
-            $result = self::call($instance->course, 'ask', ['notebook' => $config['notebook'], 'documents' => $documents,
-            'question' => $question, 'instructions' => $config['instructions'], 'history' => array_values(array_map(
+            if ($pdfs) {
+                $status = self::call($instance->course, 'pdf-status', [
+                    'notebook' => $config['notebook'], 'documents' => array_values(array_map(
+                        static fn($pdf) => array_intersect_key($pdf, array_flip(['key', 'revision'])), $pdfs)),
+                ]);
+                $missing = array_diff_key($pdfs, array_fill_keys($status['ready'] ?? [], true));
+                $deadline = microtime(true) + 60;
+                foreach ($missing as $source) {
+                    $delay = 250000;
+                    while (true) {
+                        $remaining = min(45, (int)($deadline - microtime(true)));
+                        if ($remaining < 1 || !self::still_accessible($access, $scope)) {
+                            throw new moodle_exception('activityunavailable', 'mod_mpassistant');
+                        }
+                        if (self::prepare_pdf($instance->course, $config['notebook'], $source, $remaining)) {
+                            break;
+                        }
+                        usleep($delay);
+                        $delay = min(2000000, $delay * 2);
+                    }
+                }
+                if ($missing && !self::still_accessible($access, $scope)) {
+                    $outcome = 'withheld';
+                    throw new moodle_exception('activityunavailable', 'mod_mpassistant');
+                }
+            }
+            $payload = ['notebook' => $config['notebook'], 'documents' => $documents,
+            'question' => $question, 'instructions' => $config['instructions'],
+            'answer_policy' => $config['answerpolicy'] ?? 'source_only',
+            'language' => $config['language'] ?? 'fa', 'history' => array_values(array_map(
                 static fn($turn) => ['question' => $turn['question'], 'answer' => $turn['answer'],
                     'citations' => array_values(array_map(
                         static fn($ref) => array_intersect_key($ref, array_flip(['key', 'revision', 'page', 'paragraph', 'quote'])),
                         $turn['citations'] ?? []))],
-                array_slice($history, -6)))]);
+                array_slice($history, -6)))];
+            $result = self::call($instance->course, 'ask', $payload);
+            // A prepared manifest may expire or be evicted between checking status and asking.
+            $missingkey = $result['missing_pdf'] ?? '';
+            if (isset($pdfs[$missingkey]) && empty($result['usage']) && self::still_accessible($access, $scope)
+                    && self::prepare_pdf($instance->course, $config['notebook'], $pdfs[$missingkey], 45)
+                    && self::still_accessible($access, $scope)) {
+                $result = self::call($instance->course, 'ask', $payload);
+            }
             $reported = is_array($result['usage'] ?? null) ? $result['usage'] : null;
             if (!empty($result['failed'])) {
                 throw new moodle_exception('activityunavailable', 'mod_mpassistant');

@@ -15,7 +15,8 @@ final class moodle_plus_outputs {
     public const MAX_TEXT_BYTES = 262144;
     public const MAX_OUTPUT_BYTES = 524288;
     public const MAX_PDF_BYTES = 12582912;
-    public const MAX_PDF_PAGES = 100;
+    public const MAX_PDF_PAGES = 500;
+    public const MAX_STREAMED_PDF_BYTES = 100 * 1024 * 1024;
     public const MAX_MEDIA_BYTES = 67108864;
 
     private readonly moodle_plus_files $files;
@@ -60,7 +61,7 @@ final class moodle_plus_outputs {
     }
 
     /** Relay only the requested, currently accessible PDF revision over the private gateway connection. */
-    public function pdf(string $notebook, int $id, string $revision): array {
+    public function pdf(string $notebook, int $id, string $revision, bool $stream = false): array {
         $reference = $this->files->reference($id, $notebook);
         if (!$reference || !hash_equals($reference['metadata']['revision'], $revision)) {
             return ['status' => 404];
@@ -69,8 +70,11 @@ final class moodle_plus_outputs {
         if ($file->get_mimetype() !== 'application/pdf') {
             return ['status' => 415];
         }
-        if ($file->get_filesize() > self::MAX_PDF_BYTES) {
+        if ($file->get_filesize() > ($stream ? self::MAX_STREAMED_PDF_BYTES : self::MAX_PDF_BYTES)) {
             return ['status' => 413];
+        }
+        if ($stream) {
+            return ['status' => 200, 'file' => $file];
         }
         return ['status' => 200, 'pdf' => base64_encode($file->get_content()), 'filename' => $file->get_filename()];
     }

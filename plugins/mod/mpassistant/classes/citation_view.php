@@ -28,7 +28,9 @@ final class citation_view {
                 $url = new moodle_url('/mod/mpassistant/citation.php', $params);
                 $label = html_writer::link($url, $label . ' · ' . s($where), ['class' => 'mp-citation-link']);
             }
-            if (!empty($ref['partial'])) {
+            if (!empty($ref['reviewed'])) {
+                $label .= html_writer::span(s($labels['reviewedscan']), 'mp-partial');
+            } else if (!empty($ref['partial'])) {
                 $label .= html_writer::span(s($labels['partialshort']), 'mp-partial', ['title' => $labels['partialpdf']]);
             }
             $number = html_writer::span($labels['source'] . ' ' . ($index + 1), 'mp-source-index');
@@ -50,7 +52,9 @@ final class citation_view {
             $source = $scope[$ref['key']];
             $where = $ref['page'] ? $labels['page'] . ' ' . $ref['page'] : '¶ ' . $ref['paragraph'];
             $label = '<bdi>' . s($source['title']) . '</bdi>';
-            if (!empty($ref['partial'])) {
+            if (!empty($ref['reviewed'])) {
+                $label .= ' · ' . s($labels['reviewedscan']);
+            } else if (!empty($ref['partial'])) {
                 $label .= ' · ' . s($labels['partialpdf']);
             }
             if (!$source['excerpt'] && empty($source['url'])) {

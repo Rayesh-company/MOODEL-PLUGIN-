@@ -11,6 +11,7 @@ if (PHP_SAPI !== 'cli') {
     exit(1);
 }
 require_once(__DIR__ . '/../plugins/mod/mpassistant/classes/assistant.php');
+require_once(__DIR__ . '/../classes/moodle_plus_outputs.php');
 require_once(__DIR__ . '/../plugins/mod/mpassistant/classes/conversation_history.php');
 require_once(__DIR__ . '/../plugins/mod/mpassistant/classes/feedback.php');
 require_once(__DIR__ . '/../plugins/mod/mpassistant/classes/usage.php');
@@ -70,6 +71,14 @@ assert_policy(conversation_history::context([$older], $expanded) === []);
 assert_policy(conversation_history::context([$older, $current], $expanded) === [$current]);
 assert_policy(conversation_history::context([$current + ['gapafter' => true]], $expanded) === []);
 assert_policy(count(conversation_history::context(array_fill(0, 10, $current), $expanded)) === 6);
+$reviewed = $expanded;
+$reviewed['file:1']['reviewed'] = assistant::reviewed_passages('۱۶ | checked scan text');
+assert_policy($reviewed['file:1']['reviewed'] === [['page' => 16, 'text' => 'checked scan text']]);
+$reviewedrow = conversation_history::record('scan', ['answer' => 'checked', 'citations' => []], $reviewed);
+assert_policy(conversation_history::replay($reviewedrow, $reviewed)['answer'] === 'checked');
+assert_policy(conversation_history::replay($reviewedrow, $expanded) === null);
+$reviewed['file:1']['reviewed'][0]['text'] = 'updated scan text';
+assert_policy(conversation_history::replay($reviewedrow, $reviewed) === null);
 unset($scope['source:a']);
 assert_policy(conversation_history::replay($row, $scope) === null);
 $scope['source:a'] = ['revision' => 'replaced'];

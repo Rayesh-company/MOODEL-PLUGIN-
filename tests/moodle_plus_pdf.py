@@ -16,17 +16,37 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / "gateway" / "overlay" / "moodle_pdf_worker.py"
-CORPUS = ".scratch/rayesh-architecture-audit/materials/pdf"
+CORPUS = ROOT / "tests" / "fixtures" / "pdf-controls"
 sys.path.insert(0, str(WORKER.parent))
 import moodle_pdf_worker as worker
 
 
-def historical(path):
-    return subprocess.check_output(["git", "show", f"c9585ba:{path}"], cwd=ROOT)
+def fixture(name):
+    return (CORPUS / name).read_bytes()
 
 
-def prepare(content):
-    stdout = subprocess.check_output([sys.executable, str(WORKER)], input=content)
+def image_pdf(mixed):
+    """Create image-only and mixed controls without a real course document."""
+    with closing(pdfium.PdfDocument(fixture("digital.pdf"))) as native, pdfium.PdfDocument.new() as document:
+        if mixed:
+            document.import_pages(native, [0])
+        with closing(document.new_page(100, 100)) as page, Image.new("RGB", (50, 50), "white") as pixels:
+            ImageDraw.Draw(pixels).rectangle((10, 10, 40, 40), fill="black")
+            with closing(pdfium.PdfBitmap.from_pil(pixels)) as bitmap:
+                picture = pdfium.PdfImage.new(document)
+                picture.set_bitmap(bitmap)
+                picture.set_matrix(pdfium.PdfMatrix(a=50, d=50, e=25, f=25))
+                page.insert_obj(picture)
+                page.gen_content()
+        if mixed:
+            document.new_page(100, 100).close()
+        output = BytesIO()
+        document.save(output)
+        return output.getvalue()
+
+
+def prepare(content, *args):
+    stdout = subprocess.check_output([sys.executable, str(WORKER), *args], input=content)
     header, *pages = (json.loads(row) for row in stdout.splitlines())
     return header, pages
 
@@ -53,6 +73,13 @@ class MoodlePdfTest(unittest.TestCase):
             self.assertEqual(worker.rtl_order("الیه", layer), expected)
         self.assertEqual(worker.rtl_order("لایه", layer), [])
 
+    def test_split_ligature_boxes_need_both_rtl_neighbors(self):
+        layer = Mock()
+        layer.get_charbox.side_effect = [(12, 0, 15, 4), (6, 0, 8, 4), (8, 0, 10, 4), (0, 0, 5, 4)].__getitem__
+        self.assertEqual(worker.rtl_order("کالس", layer), [(1, "ال", "لا")])
+        layer.get_charbox.side_effect = [(12, 0, 15, 4), (8, 0, 10, 4), (6, 0, 8, 4), (0, 0, 5, 4)].__getitem__
+        self.assertEqual(worker.rtl_order("کالس", layer), [])
+
     def test_visual_comparison_does_not_accept_other_digits_or_operators(self):
         # A shape veto only, not a recognizer for arbitrary OCR substitutions.
         layer = Mock()
@@ -71,10 +98,10 @@ class MoodlePdfTest(unittest.TestCase):
         self.assertIsNone(glyph("3"))
 
     def test_native_frozen_revisions(self):
-        gold = json.loads(historical(f"{CORPUS}/gold.json"))
+        gold = json.loads(fixture("gold.json"))
         for name in ("digital.pdf", "digital-v2.pdf"):
             with self.subTest(name=name):
-                header, pages = prepare(historical(f"{CORPUS}/{name}"))
+                header, pages = prepare(fixture(name))
                 self.assertEqual(header["pageCount"], len(pages))
                 self.assertTrue(all(page["status"] == "readable" for page in pages))
                 extracted = words("\n".join(page["text"] for page in pages))
@@ -85,9 +112,8 @@ class MoodlePdfTest(unittest.TestCase):
                     self.assertIn(words(phrase), extracted)
 
     def test_native_columns_rows_and_latin_digits(self):
-        path = ".scratch/rayesh-architecture-audit/extraction/confirmation"
-        gold = json.loads(historical(f"{path}-gold.json"))
-        _, pages = prepare(historical(f"{path}.pdf"))
+        gold = json.loads(fixture("confirmation-gold.json"))
+        _, pages = prepare(fixture("confirmation.pdf"))
         extracted = words(pages[0]["text"])
         for phrase in [*gold["sentences"], *gold["rows"], gold["formula"]]:
             self.assertIn(words(phrase), extracted)
@@ -95,19 +121,19 @@ class MoodlePdfTest(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
 
     def test_mixed_and_scanned_have_explicit_coverage(self):
-        header, pages = prepare(historical(f"{CORPUS}/mixed.pdf"))
+        header, pages = prepare(image_pdf(mixed=True))
         self.assertEqual(header["pageCount"], 3)
         self.assertEqual([page["number"] for page in pages], [1, 2, 3])
         self.assertEqual([page["status"] for page in pages], ["readable", "unprocessed", "blank"])
         self.assertEqual(pages[1]["reason"], "ocr-required")
         self.assertNotIn("text", pages[1])
-        header, pages = prepare(historical(f"{CORPUS}/scan.pdf"))
+        header, pages = prepare(image_pdf(mixed=False))
         self.assertEqual(header["pageCount"], len(pages))
         self.assertTrue(any(page.get("reason") == "ocr-required" for page in pages))
         self.assertTrue(all("text" not in page for page in pages))
 
     def test_native_text_on_page_with_an_image_is_marked_partial(self):
-        with closing(pdfium.PdfDocument(historical(f"{CORPUS}/digital.pdf"))) as document:
+        with closing(pdfium.PdfDocument(fixture("digital.pdf"))) as document:
             with closing(document[0]) as page, Image.new("RGB", (40, 40), "black") as pixels:
                 with closing(pdfium.PdfBitmap.from_pil(pixels)) as bitmap:
                     picture = pdfium.PdfImage.new(document)
@@ -129,7 +155,34 @@ class MoodlePdfTest(unittest.TestCase):
                 document.new_page(100, 100).close()
             output = BytesIO()
             document.save(output)
-        self.assertEqual(prepare(output.getvalue())[0], {"issue": "page-limit", "pageCount": 101})
+        content = output.getvalue()
+        self.assertEqual(prepare(content)[0], {"issue": "page-limit", "pageCount": 101})
+        header, pages = prepare(content, "--pages", "97", "101")
+        self.assertEqual(header, {"pageCount": 101, "firstPage": 97, "lastPage": 101})
+        self.assertEqual([p["number"] for p in pages], list(range(97, 102)))
+        self.assertEqual(prepare(content, "--pages", "1", "17")[0]["issue"], "range-limit")
+        self.assertEqual(prepare(content, "--pages", "100", "102")[0]["issue"], "range-limit")
+
+    def test_inventory_and_tail_at_the_supported_page_limit(self):
+        with pdfium.PdfDocument.new() as document:
+            for _ in range(498):
+                document.new_page(100, 100).close()
+            for count in (499, 500, 501):
+                with self.subTest(count=count):
+                    document.new_page(100, 100).close()
+                    output = BytesIO()
+                    document.save(output)
+                    content = output.getvalue()
+                    header, _ = prepare(content, "--inventory")
+                    tail, pages = prepare(content, "--pages", str(count), str(count))
+                    if count <= 500:
+                        self.assertEqual(header, {"pageCount": count})
+                        self.assertEqual(tail, {"pageCount": count, "firstPage": count, "lastPage": count})
+                        self.assertEqual(pages, [{"number": count, "status": "blank"}])
+                    else:
+                        self.assertEqual(header, {"issue": "page-limit", "pageCount": count})
+                        self.assertEqual(tail, header)
+                        self.assertFalse(pages)
 
 
 if __name__ == "__main__":

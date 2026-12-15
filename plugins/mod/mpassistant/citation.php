@@ -93,7 +93,9 @@ echo html_writer::start_div('mp-dialogue mp-citation-page',
 echo html_writer::div(html_writer::link($back, $t['backturn']), 'mb-3');
 echo html_writer::tag('h2', s($t['citationtitle']));
 echo html_writer::tag('h3', s($source['title']), ['dir' => 'auto', 'class' => 'h5']);
-if (!empty($ref['partial'])) {
+if (!empty($ref['reviewed'])) {
+    echo html_writer::tag('p', s($t['reviewedscan']), ['class' => 'small']);
+} else if (!empty($ref['partial'])) {
     echo html_writer::tag('p', s($t['partialpdf']), ['class' => 'small']);
 }
 if ($source['excerpt']) {

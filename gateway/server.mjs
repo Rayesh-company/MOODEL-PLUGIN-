@@ -107,8 +107,9 @@ function copyHeaders(headers, names) {
   return Object.fromEntries(names.filter(name => headers[name] !== undefined).map(name => [name, headers[name]]));
 }
 
-function forward({ req, res, upstream, path, course, publicUrl, signal, isApi }) {
-  const headers = copyHeaders(req.headers, requestHeaders);
+function forward({ req, res, upstream, path, course, publicUrl, signal, isApi, privatePdf = false }) {
+  const headers = copyHeaders(req.headers, privatePdf ? [...requestHeaders,
+    'x-moodle-source-digest', 'x-moodle-pdf-notebook', 'x-moodle-pdf-source'] : requestHeaders);
   if (isApi) {
     headers.authorization = `Bearer ${course.apiPassword}`;
   } else {
@@ -159,15 +160,17 @@ export function createGateway(config) {
     const controller = new AbortController();
     res.on('close', () => controller.abort());
     // Private Moodle-to-course transport. Never accept a browser session as authority here.
-    const internal = req.url.match(/^\/moodle-plus\/internal\/assistant\/([1-9]\d*)\/(catalog|ask)$/);
+    const internal = req.url.match(/^\/moodle-plus\/internal\/assistant\/([1-9]\d*)\/(catalog|ask|pdf-status|pdf-prepare)$/);
     if (internal) {
       const course = courses.get(Number(internal[1]));
       const token = Buffer.from(req.headers['x-moodle-plus-secret'] ?? '');
       const key = Buffer.from(settings.moodleGatewaySecret);
       if (!course || req.method !== 'POST' || !key.length || token.length !== key.length ||
           !timingSafeEqual(token, key) || req.headers.origin || req.headers.cookie) return send(res, 403);
-      return forward({ req, res, upstream: course.api, course, publicUrl: moodleUrl, isApi: true,
-        path: '/api/moodle-internal/assistant/' + internal[2], signal: controller.signal });
+      const privatePdf = internal[2] === 'pdf-prepare';
+      return forward({ req, res, upstream: course.api, course, publicUrl: moodleUrl, isApi: true, privatePdf,
+        path: privatePdf ? '/api/moodle-internal/pdf/prepare-stream?assistant_only=1'
+          : '/api/moodle-internal/assistant/' + internal[2], signal: controller.signal });
     }
     if (req.headers.host !== moodleUrl.host) return send(res, 400);
     const parsed = parsePath(req.url);

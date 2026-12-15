@@ -1,11 +1,13 @@
-import { OperationError, json, readMoodle, readNotebook, sourceRevision, validateWorkspace, result, checkNotebook } from './moodle-preparation.mjs';
+import { OperationError, callMoodle, json, readMoodle, readNotebook, sourceRevision, validateWorkspace, result, checkNotebook } from './moodle-preparation.mjs';
 import { mediaManifest } from './moodle-media.mjs';
 
 const maxInput = 8192;
 const maxPdfBytes = 12 * 1024 * 1024;
-const maxPdfPages = 100;
+const maxPdfPages = 500;
+const maxStreamedPdfBytes = 100 * 1024 * 1024;
 const maxTextBytes = 256 * 1024;
-const pdfProfile = 'pdfium-v2';
+const maxPdfManifestBytes = 16 * 1024 * 1024;
+const pdfProfiles = new Set(['pdfium-v2', 'pdfium-v3', 'pdfium-v4']);
 
 export function validateTransformationRequest(value) {
   validateWorkspace(value);
@@ -33,12 +35,10 @@ export function validateTransformationRequest(value) {
 
 async function preparePdf(dispatch, settings, course, req, signal, notebook, sesskey, { id, revision }) {
   const proof = { id, revision };
-  const raw = await readMoodle(dispatch, settings, course, req, signal, 'pdf', { notebook, sesskey, source: proof }, 200);
-  if (typeof raw?.pdf !== 'string' || typeof raw.filename !== 'string') throw new OperationError(502);
-  const content = Buffer.from(raw.pdf, 'base64');
-  if (content.length > maxPdfBytes) throw new OperationError(413);
-  const manifest = await readNotebook(dispatch, course, '/api/moodle-internal/pdf/prepare', signal, content, 25_000);
-  if (manifest?.profile !== pdfProfile || !Array.isArray(manifest.pages) || manifest.pages.length > maxPdfPages
+  const { manifest, filename } = process.env.MOODLE_PLUS_PDF_STREAM === '1'
+    ? await preparePdfStream(dispatch, settings, course, req, signal, { notebook, sesskey, source: proof })
+    : await preparePdfLegacy(dispatch, settings, course, req, signal, { notebook, sesskey, source: proof });
+  if (!pdfProfiles.has(manifest?.profile) || !Array.isArray(manifest.pages) || manifest.pages.length > maxPdfPages
       || (!manifest.issue && (!manifest.pages.length || manifest.pages.length !== manifest.pageCount))
       || manifest.pages.some((page, index) => page?.number !== index + 1
         || !['readable', 'blank', 'unreadable', 'unprocessed'].includes(page.status)
@@ -46,7 +46,43 @@ async function preparePdf(dispatch, settings, course, req, signal, notebook, ses
           || !(page.status === 'readable' || (page.status === 'unprocessed' && page.reason === 'ocr-required')))))) {
     throw new OperationError(502);
   }
-  return { ...manifest, id, revision, filename: raw.filename };
+  return { ...manifest, id, revision, filename };
+}
+
+async function preparePdfLegacy(dispatch, settings, course, req, signal, payload) {
+  const raw = await readMoodle(dispatch, settings, course, req, signal, 'pdf', payload, 200);
+  if (typeof raw?.pdf !== 'string' || typeof raw.filename !== 'string') throw new OperationError(502);
+  const content = Buffer.from(raw.pdf, 'base64');
+  if (content.length > maxPdfBytes) throw new OperationError(413);
+  const manifest = await readNotebook(dispatch, course, '/api/moodle-internal/pdf/prepare',
+    signal, content, 39_000, maxPdfManifestBytes);
+  return { manifest, filename: raw.filename };
+}
+
+async function preparePdfStream(dispatch, settings, course, req, signal, payload) {
+  const file = await callMoodle(dispatch, settings, course, req, signal, 'pdfstream', payload, 200,
+    'moodleplus_outputs.php', 39_000);
+  const length = Number(file.headers['content-length']);
+  if (file.headers['content-type'] !== 'application/pdf' || !Number.isSafeInteger(length) || length < 1
+      || typeof file.headers['x-moodle-source-filename'] !== 'string') {
+    file.destroy();
+    throw new OperationError(502);
+  }
+  if (length > maxStreamedPdfBytes) {
+    file.destroy();
+    throw new OperationError(413);
+  }
+  try {
+    const filename = decodeURIComponent(file.headers['x-moodle-source-filename']);
+    const manifest = await readNotebook(dispatch, course, '/api/moodle-internal/pdf/prepare-stream',
+      signal, file, 45_000, maxPdfManifestBytes, { 'content-type': 'application/pdf',
+        'content-length': length, 'x-moodle-source-digest': payload.source.revision,
+        'x-moodle-pdf-notebook': payload.notebook, 'x-moodle-pdf-source': `file:${payload.source.id}` });
+    return { manifest, filename };
+  } catch (error) {
+    file.destroy();
+    throw error;
+  }
 }
 
 // Match Python splitlines and protect literal source text from becoming a

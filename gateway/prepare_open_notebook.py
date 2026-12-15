@@ -34,18 +34,59 @@ def install_overlay(root: Path) -> None:
         (root / "api" / name).write_bytes((OVERLAY / name).read_bytes())
     for name in ("moodle_pdf.py", "moodle_pdf_worker.py", "moodle_media_worker.py", "moodle_gemini.py", "moodle_source_media.py"):
         (root / "open_notebook" / "utils" / name).write_bytes((OVERLAY / name).read_bytes())
+    repository = "open_notebook/database/repository.py"
+    replace(root, repository, "    db = AsyncSurreal(get_database_url())",
+            '    query_url = os.environ.get("MOODLE_PLUS_DB_QUERY_URL") or get_database_url()\n'
+            '    db = AsyncSurreal(query_url)')
+    replace(root, repository, "    finally:\n        await db.close()",
+            '    finally:\n'
+            '        # The HTTP connector owns a session per request.\n'
+            '        if not query_url.startswith(("http://", "https://")):\n'
+            '            await db.close()')
+    (root / "open_notebook/database/moodle_source_embedding.py").write_bytes(
+        (OVERLAY / "moodle_source_embedding.py").read_bytes()
+    )
+    embedding = "commands/embedding_commands.py"
+    replace(root, embedding, "from open_notebook.database.repository import ensure_record_id, repo_insert, repo_query",
+            "from open_notebook.database.moodle_source_embedding import replace_source_embeddings\n"
+            "from open_notebook.database.repository import ensure_record_id, repo_query")
+    replace(root, embedding, "    2. DELETE existing source_embedding records for this source\n", "")
+    replace(root, embedding, '''    3. Detect content type from file path or content
+    4. Chunk text using appropriate splitter
+    5. Generate embeddings for all chunks in batches
+    6. Bulk INSERT source_embedding records''', '''    2. Detect content type and split the saved text
+    3. Generate embeddings for all chunks in batches
+    4. Publish the entire set in one database transaction''')
+    replace_section(root, embedding, "        # 2. DELETE existing embeddings", "        # 3. Detect content type", "")
+    replace(root, embedding, "        embeddings = await generate_embeddings(chunks, command_id=cmd_id)",
+            "        started = time.monotonic()\n"
+            "        embeddings = await generate_embeddings(chunks, command_id=cmd_id)\n"
+            "        provider_seconds = time.monotonic() - started")
+    replace_section(root, embedding, '        logger.debug(f"Inserting {len(records)} source_embedding records")',
+                    "        return {\"chunks_created\": total_chunks}",
+                    '        started = time.monotonic()\n'
+                    '        await replace_source_embeddings(input_data.source_id, source.full_text, records)\n'
+                    '        logger.info("Source {} embeddings generated in {:.2f}s and published in {:.2f}s",\n'
+                    '                    input_data.source_id, provider_seconds, time.monotonic() - started)\n\n')
     graph = "open_notebook/graphs/source.py"
     replace(root, "open_notebook/domain/notebook.py", "class Asset(BaseModel):\n",
             "class Asset(BaseModel):\n    moodle_pdf: Optional[dict] = None\n")
     replace(root, graph, '        url=content_state.get("url"), file_path=content_state.get("file_path")\n',
             '        url=content_state.get("url"), file_path=content_state.get("file_path"),\n'
             '        moodle_pdf=extraction.metadata.get("moodle_pdf"),\n')
+    replace(root, graph, "    await source.save()\n\n    # NOTE: Notebook associations",
+            "    save_started = monotonic()\n"
+            "    await source.save()\n"
+            "    if source.asset.moodle_pdf:\n"
+            '        logger.info("Saved notebook PDF source {} in {:.3f}s", source.id, monotonic() - save_started)\n\n'
+            "    # NOTE: Notebook associations")
+    replace(root, graph, "from typing import", "from time import monotonic\nfrom typing import")
     for path in (graph, "open_notebook/graphs/transformation.py"):
         replace(root, path, "content = source.full_text", "content = source_input(source)")
     replace(root, "open_notebook/graphs/transformation.py", "from open_notebook.domain.notebook import Source",
             "from open_notebook.utils.moodle_pdf import source_input\nfrom open_notebook.domain.notebook import Source")
     replace(root, graph, "from open_notebook.utils.runtime_capabilities import engine_runtime_missing",
-            "from open_notebook.utils.moodle_pdf import prefer_logical_pdf_text, source_input\n"
+            "from open_notebook.utils.moodle_pdf import native_pdf_upload, prefer_logical_pdf_text, source_input\n"
             "from open_notebook.utils.moodle_source_media import extract_source_media\n"
             "from open_notebook.utils.runtime_capabilities import engine_runtime_missing")
     replace(root, graph, '''        processed = await extract_content(
@@ -54,7 +95,9 @@ def install_overlay(root: Path) -> None:
             content=content_state.get("content"),
             config=config,
         )''', '''        processed = None
-        if not content_state.get("content") and not (url and _is_youtube_url(url)):
+        if not content_state.get("content") and not url and config_kwargs.get("document_engine", "auto") != "docling":
+            processed = await native_pdf_upload(content_state.get("file_path"))
+        if processed is None and not content_state.get("content") and not (url and _is_youtube_url(url)):
             processed = await extract_source_media(content_state.get("file_path"), url or None)
         if processed is None:
             processed = await extract_content(
@@ -64,7 +107,8 @@ def install_overlay(root: Path) -> None:
                 config=config,
             )''')
     replace(root, graph, "    # Since content-core 2.2, empty content",
-            '    processed = await prefer_logical_pdf_text(processed, content_state.get("file_path"))\n\n'
+            '    if "moodle_pdf" not in processed.metadata:\n'
+            '        processed = await prefer_logical_pdf_text(processed, content_state.get("file_path"))\n\n'
             "    # Since content-core 2.2, empty content")
     # Sources can be created and processed independently of notebooks.
     replace(root, "api/routers/sources.py", '        if not notebook_ids:\n            raise HTTPException(\n'
@@ -130,7 +174,8 @@ const nextConfig: NextConfig = {
     start = text.index("  // API Rewrites:")
     end = text.index("  // Redirect the legacy credentials", start)
     config.write_text(text[:start] + text[end:], encoding="utf-8")
-    replace(root, "Dockerfile", "COPY frontend/ ./\nRUN npm run build", "COPY frontend/ ./\nARG MOODLE_PLUS_PREFIX\nRUN npm run build")
+    replace(root, "Dockerfile", "COPY frontend/ ./\nRUN npm run build",
+            "COPY frontend/ ./\nARG MOODLE_PLUS_PREFIX\nARG NEXT_PUBLIC_MOODLE_PLUS_PDF_STREAM=0\nRUN npm run build")
     replace(front, "src/proxy.ts", "    return NextResponse.redirect(new URL('/notebooks', request.url))", """    const destination = request.nextUrl.clone()
     destination.pathname = '/notebooks'
     return NextResponse.redirect(destination)""")
@@ -723,7 +768,7 @@ def install_quiz_backend(root: Path) -> None:
     down = '            AsyncMigration.from_file(\n                "open_notebook/database/migrations/29_down.surrealql"\n            ),'
     install_prompt_migration(migrations)
     for entry in (up, down):
-        entries = [entry.replace("29", str(version)) for version in (29, 30, 31, 32, 33)]
+        entries = [entry.replace("29", str(version)) for version in range(29, 35)]
         replace(root, migration_manager, entry, "\n".join(entries))
     domain = "open_notebook/domain/transformation.py"
     replace(root, domain, "from open_notebook.domain.base import ObjectModel, RecordModel\n", """from open_notebook.domain.base import ObjectModel, RecordModel
@@ -767,7 +812,8 @@ from open_notebook.domain.moodle_quiz_profile import QuizProfile
 
 def install_study_outputs(root: Path) -> None:
     migrations = root / "open_notebook/database/migrations"
-    for name in ("32.surrealql", "32_down.surrealql", "33.surrealql", "33_down.surrealql"):
+    for name in ("32.surrealql", "32_down.surrealql", "33.surrealql", "33_down.surrealql",
+                 "34.surrealql", "34_down.surrealql"):
         (migrations / name).write_bytes((OVERLAY / name).read_bytes())
     for module in ("moodle_catalog.py", "moodle_mind_map.py", "moodle_evidence.py", "moodle_study_prompts.py", "moodle_study.py"):
         (root / "open_notebook/graphs" / module).write_bytes((OVERLAY / module).read_bytes())

@@ -52,7 +52,7 @@ function local_aiquizgen_output_proof(mixed $proof): array {
             }
         } else if (array_key_exists('pages', $dependency) || array_key_exists('profile', $dependency)) {
             $pages = $dependency['pages'] ?? null;
-            if (!in_array($dependency['profile'] ?? null, ['pdfium-v1', 'pdfium-v2'], true)
+            if (!in_array($dependency['profile'] ?? null, ['pdfium-v1', 'pdfium-v2', 'pdfium-v3', 'pdfium-v4'], true)
                     || !is_array($pages) || !array_is_list($pages)
                     || !$pages || count($pages) > moodle_plus_outputs::MAX_PDF_PAGES) {
                 local_aiquizgen_output_response(400);
@@ -79,7 +79,7 @@ if ($access !== 204) {
 }
 
 $action = optional_param('action', '', PARAM_ALPHA);
-$internal = in_array($action, ['prepare', 'pdf', 'media', 'verify', 'store'], true);
+$internal = in_array($action, ['prepare', 'pdf', 'pdfstream', 'media', 'verify', 'store'], true);
 $method = $internal ? 'POST' : 'GET';
 if ($_SERVER['REQUEST_METHOD'] !== $method) {
     header('Allow: ' . $method);
@@ -125,6 +125,24 @@ switch ($action) {
         $source = local_aiquizgen_output_proof([$payload['source'] ?? null])[0];
         $pdf = $outputs->pdf($notebook, $source['id'], $source['revision']);
         local_aiquizgen_output_response($pdf['status'], $pdf['status'] === 200 ? $pdf : []);
+    case 'pdfstream':
+        $source = local_aiquizgen_output_proof([$payload['source'] ?? null])[0];
+        $pdf = $outputs->pdf($notebook, $source['id'], $source['revision'], true);
+        if ($pdf['status'] !== 200) {
+            local_aiquizgen_output_response($pdf['status']);
+        }
+        $file = $pdf['file'];
+        $handle = $file->get_content_file_handle();
+        if (!is_resource($handle)) {
+            local_aiquizgen_output_response(404);
+        }
+        \core\session\manager::write_close();
+        header('Content-Type: application/pdf');
+        header('Content-Length: ' . $file->get_filesize());
+        header('X-Moodle-Source-Filename: ' . rawurlencode($file->get_filename()));
+        fpassthru($handle);
+        fclose($handle);
+        exit;
     case 'media':
         $source = local_aiquizgen_output_proof([$payload['source'] ?? null])[0];
         $resolved = $outputs->media($notebook, $source['id'], $source['revision']);

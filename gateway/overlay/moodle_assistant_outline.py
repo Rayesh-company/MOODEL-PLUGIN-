@@ -17,6 +17,41 @@ PURPOSE = re.compile(
     r"^(?:لزوم|ضرورت|اهمیت|چرا|نیاز به|سبب|أهمية|ضرورة|لماذا|why|importance of|need for)\b"
 )
 MAX_SECTIONS = 5
+NUMBERED_HEADING = re.compile(r"^\s*([1-9]\d?)\.([1-9]\d?)\s+([A-Z][A-Z ,()&/\-–—]+)$")
+
+
+def textbook_sections(pages, passages):
+    """Recognize numbered headings confirmed by multiple sections and a chapter label."""
+    headings = {}
+    chapter_label = False
+    for page in pages:
+        lines = page["text"].splitlines()
+        chapter_label |= any("".join(line.lower().split()) == "chapter" for line in lines[:3])
+        for line in lines:
+            if match := NUMBERED_HEADING.fullmatch(line.strip()):
+                chapter, section, title = match.groups()
+                headings.setdefault((int(chapter), int(section)), (page["number"], title.strip()))
+    if not chapter_label or len(headings) < 4:
+        return None
+    by_chapter = {}
+    for (chapter, _), heading in sorted(headings.items()):
+        by_chapter.setdefault(chapter, []).append(heading)
+    starts = sorted(set([pages[0]["number"], *(entries[0][0] for entries in list(by_chapter.values())[1:])]))
+    if len(starts) > MAX_SECTIONS:
+        return None
+    # When a long chapter has more material, split it at an actual subsection.
+    boundaries = sorted({page for page, _ in headings.values()} - set(starts))
+    last = pages[-1]["number"] + 1
+    while len(starts) < MAX_SECTIONS:
+        spans = [(a, b) for a, b in zip(starts, starts[1:] + [last]) if b - a >= 16
+                 and any(a+5 <= n <= b-5 for n in boundaries)]
+        if not spans:
+            break
+        a, b = max(spans, key=lambda span: span[1] - span[0])
+        starts.append(min((n for n in boundaries if a+5 <= n <= b-5), key=lambda n: abs(n-(a+b)/2)))
+        starts.sort()
+    sections = [[p for p in passages if a <= p["page"] < b] for a, b in zip(starts, starts[1:] + [last])]
+    return [section for section in sections if section]
 
 
 def _signature(line):
@@ -100,7 +135,8 @@ def outline_review(pages, passages):
                if any(line in AGENDA for _, line in lines[:3])}
     markers = chapters | agendas
     if len(markers) < 2:
-        return None
+        sections = textbook_sections(pages, passages)
+        return select_sections(sections) if sections else None
     dividers = _centered_dividers(pages, content) if len(chapters) >= 2 else set()
     structure = markers | dividers
     # A purpose statement under a repeated topic heading is stronger evidence
@@ -126,7 +162,10 @@ def outline_review(pages, passages):
             else:
                 sections[-1].extend(by_page[number])
 
-    sections = [section for section in sections if section]
+    return select_sections([section for section in sections if section])
+
+
+def select_sections(sections):
     if len(sections) < 2:
         return None
     while len(sections) > MAX_SECTIONS:

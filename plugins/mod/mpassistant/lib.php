@@ -29,6 +29,9 @@ function mpassistant_record(stdClass $data): stdClass {
         }
         $row['reading'] = $row['kind'] !== 'source' && !empty($data->reading[$token]);
         $row['excerpt'] = !empty($data->excerpt[$token]);
+        if ($row['kind'] === 'pdf' && !empty($data->reviewed[$token])) {
+            $row['reviewed'] = assistant::reviewed_passages($data->reviewed[$token]);
+        }
         $selected[] = $row;
     }
     if (!$selected || count($selected) > 8 || count($selected) !== count(array_filter($data->selected ?? []))) {
@@ -36,6 +39,7 @@ function mpassistant_record(stdClass $data): stdClass {
     }
     $settings = ['notebook' => $data->mpbook, 'sources' => $selected, 'welcome' => $data->welcome,
         'instructions' => $data->instructions, 'language' => $data->uilanguage, 'suggestions' => $data->suggestions,
+        'answerpolicy' => ($data->answerpolicy ?? '') === 'adaptive' ? 'adaptive' : 'source_only',
         'limit' => max(0, (int)($data->messagelimit ?? 0))];
     return (object)['course' => $data->course, 'name' => $data->name, 'intro' => $data->intro ?? '',
         'introformat' => $data->introformat ?? FORMAT_HTML, 'retentiondays' => 30, 'timemodified' => time(),

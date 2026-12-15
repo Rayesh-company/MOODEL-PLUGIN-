@@ -53,6 +53,15 @@ final class mod_mpassistant_mod_form extends moodleform_mod {
             $f->setDefault("selected[$token]", (int)$same);
             $f->addElement('advcheckbox', "excerpt[$token]", '', $t('excerpt'));
             $f->setDefault("excerpt[$token]", $same ? (int)$saved['excerpt'] : 1);
+            if ($source['kind'] === 'pdf') {
+                $field = "reviewed[$token]";
+                $f->addElement('textarea', $field, $t('reviewedpdf'), ['rows' => 3, 'cols' => 55,
+                    'placeholder' => $t('reviewedpdfhint'), 'aria-label' => $t('reviewedpdf') . ' · ' . $source['title']]);
+                $f->setType($field, PARAM_RAW_TRIMMED);
+                $f->hideIf($field, "selected[$token]", 'notchecked');
+                $f->setDefault($field, $same ? implode("\n", array_map(
+                    static fn($ref) => $ref['page'] . ' | ' . $ref['text'], $saved['reviewed'] ?? [])) : '');
+            }
             if ($source['kind'] !== 'source') {
                 $f->addElement('advcheckbox', "reading[$token]", '', $t('reading'));
                 $f->setDefault("reading[$token]", $same ? (int)$saved['reading'] : 0);
@@ -73,6 +82,11 @@ final class mod_mpassistant_mod_form extends moodleform_mod {
         }
         $f->addElement('select', 'uilanguage', $t('uilanguage'), ['fa' => 'فارسی', 'en' => 'English', 'ar' => 'العربية']);
         $f->setDefault('uilanguage', $config['language'] ?? 'fa');
+        $f->addElement('select', 'answerpolicy', $t('answerpolicy'), [
+            'adaptive' => $t('answerpolicyadaptive'),
+            'source_only' => $t('answerpolicysources'),
+        ]);
+        $f->setDefault('answerpolicy', $config['answerpolicy'] ?? ($module ? 'source_only' : 'adaptive'));
         foreach (['welcome', 'suggestions', 'instructions'] as $name) {
             $f->addElement('textarea', $name, $t($name), ['rows' => 2, 'cols' => 55, 'maxlength' => 1500]);
             $f->setType($name, PARAM_TEXT);
@@ -98,6 +112,15 @@ final class mod_mpassistant_mod_form extends moodleform_mod {
         $count = count(array_filter($data['selected'] ?? []));
         if (!$count || $count > 8) {
             $errors['selection'] = get_string('selection', 'mod_mpassistant');
+        }
+        foreach ($data['reviewed'] ?? [] as $token => $input) {
+            if (!empty($data['selected'][$token]) && $input !== '') {
+                try {
+                    assistant::reviewed_passages($input);
+                } catch (\invalid_parameter_exception $error) {
+                    $errors["reviewed[$token]"] = get_string('reviewedpdfinvalid', 'mod_mpassistant');
+                }
+            }
         }
         return $errors;
     }

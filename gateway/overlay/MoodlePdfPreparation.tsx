@@ -8,15 +8,16 @@ import { Button } from '@/components/ui/button'
 import { moodlePrefix } from '@/lib/moodle'
 import type { LinkedCourseFile } from '@/components/sources/MoodleFiles'
 
-export const pdfBytesLimit = 12 * 1024 * 1024
+const pdfMiBLimit = process.env.NEXT_PUBLIC_MOODLE_PLUS_PDF_STREAM === '1' ? 100 : 12
+export const pdfBytesLimit = pdfMiBLimit * 1024 * 1024
 const labels = {
   'en-US': {
-    limits: 'PDF text preparation supports up to 12 MiB and 100 pages per file.',
+    limits: `PDF text preparation supports up to ${pdfMiBLimit} MiB and 500 pages per file.`,
     loading: 'Preparing PDF pages…', retry: 'Retry preparation', busy: 'Another PDF is being prepared. Try again shortly.',
     failed: 'PDF preparation was interrupted. Try again.', unavailable: 'This PDF revision is no longer available.',
     corrupt: 'This PDF could not be opened. Replace it with a readable copy in Moodle.',
     password: 'This PDF requires a password. Add an unlocked copy in Moodle.',
-    pageLimit: 'This PDF exceeds 100 pages. Split it in Moodle and add the parts you need.',
+    pageLimit: 'This PDF exceeds 500 pages. Split it in Moodle and add the parts you need.',
     count: (count: number) => `${count} pages`, page: (number: number) => `Page ${number}`,
     select: 'Select the pages you want to use.', selection: 'PDF pages used',
     selectAll: 'Select all pages with usable text',
@@ -24,16 +25,16 @@ const labels = {
     recovery: 'Local corrections', symbols: 'Recovered symbols', order: 'Reading order corrections',
     ocr: 'OCR required', partial: 'Partial text. Images or symbols may be missing.',
     coverage: (usable: number, partial: number) => `Text available on ${usable} pages, including ${partial} with partial text.`,
-    textLimit: 'Unprocessed. The PDF reached the 256 KiB text limit.',
+    textLimit: 'Unprocessed. This portion exceeds the text processing limit.',
     noText: 'No pages with usable text. Retry preparation or replace the PDF in Moodle.',
   },
   fa: {
-    limits: 'هر فایل PDF می‌تواند تا ۱۲ مِبی‌بایت و ۱۰۰ صفحه داشته باشد.',
+    limits: `هر فایل PDF می‌تواند تا ${pdfMiBLimit.toLocaleString('fa')} مِبی‌بایت و ۵۰۰ صفحه داشته باشد.`,
     loading: 'در حال آماده‌سازی صفحات PDF…', retry: 'تلاش دوباره', busy: 'فایل PDF دیگری در حال آماده‌سازی است. کمی بعد دوباره تلاش کنید.',
     failed: 'آماده‌سازی PDF متوقف شد. دوباره تلاش کنید.', unavailable: 'این نسخه از PDF دیگر در دسترس نیست.',
     corrupt: 'باز کردن PDF ممکن نشد. آن را با نسخه‌ای سالم در مودل جایگزین کنید.',
     password: 'این PDF رمز عبور دارد. نسخهٔ بدون رمز را در مودل اضافه کنید.',
-    pageLimit: 'این PDF بیش از ۱۰۰ صفحه دارد. آن را در مودل تقسیم کنید و بخش‌های موردنیاز را اضافه کنید.',
+    pageLimit: 'این PDF بیش از ۵۰۰ صفحه دارد. آن را در مودل تقسیم کنید و بخش‌های موردنیاز را اضافه کنید.',
     count: (count: number) => `${count.toLocaleString('fa')} صفحه`, page: (number: number) => `صفحهٔ ${number.toLocaleString('fa')}`,
     select: 'صفحه‌هایی را که می‌خواهید استفاده کنید انتخاب کنید.', selection: 'صفحه‌های PDF استفاده‌شده',
     selectAll: 'انتخاب همهٔ صفحات قابل استفاده',
@@ -41,16 +42,16 @@ const labels = {
     recovery: 'اصلاحات محلی', symbols: 'نمادهای بازیابی‌شده', order: 'اصلاح ترتیب خواندن',
     ocr: 'نیازمند خواندن متن از تصویر (OCR)', partial: 'متن ناقص است. ممکن است تصویرها یا نمادها خوانده نشده باشند.',
     coverage: (usable: number, partial: number) => `متن ${usable.toLocaleString('fa')} صفحه در دسترس است. از این میان متن ${partial.toLocaleString('fa')} صفحه ناقص است.`,
-    textLimit: 'پردازش‌نشده. متن PDF به سقف ۲۵۶ کیبی‌بایت رسیده است.',
+    textLimit: 'پردازش‌نشده. متن این بخش از حد پردازش بیشتر است.',
     noText: 'هیچ صفحه‌ای با متن قابل استفاده وجود ندارد. دوباره تلاش کنید یا فایل را در مودل جایگزین کنید.',
   },
   ar: {
-    limits: 'يمكن تجهيز النص من ملفات PDF حتى ١٢ ميبيبايت و١٠٠ صفحة لكل ملف.',
+    limits: `يمكن تجهيز النص من ملفات PDF حتى ${pdfMiBLimit.toLocaleString('ar-u-nu-arab')} ميبيبايت و٥٠٠ صفحة لكل ملف.`,
     loading: 'جارٍ تجهيز صفحات PDF…', retry: 'إعادة التجهيز', busy: 'يُجهّز ملف PDF آخر حاليًا. حاول مجددًا بعد قليل.',
     failed: 'توقّف تجهيز PDF. حاول مرة أخرى.', unavailable: 'هذه النسخة من ملف PDF لم تعد متاحة.',
     corrupt: 'تعذّر فتح هذا الملف. استبدله في مودل بنسخة قابلة للقراءة.',
     password: 'هذا الملف محمي بكلمة مرور. أضف نسخة غير مقفلة في مودل.',
-    pageLimit: 'يتجاوز الملف ١٠٠ صفحة. قسّمه في مودل وأضف الأجزاء التي تحتاج إليها.',
+    pageLimit: 'يتجاوز الملف ٥٠٠ صفحة. قسّمه في مودل وأضف الأجزاء التي تحتاج إليها.',
     count: (count: number) => `الصفحات: ${count.toLocaleString('ar')}`, page: (number: number) => `الصفحة ${number.toLocaleString('ar')}`,
     select: 'اختر الصفحات التي تريد استخدامها.', selection: 'صفحات PDF المستخدمة',
     selectAll: 'تحديد كل الصفحات التي تحتوي على نص قابل للاستخدام',
@@ -58,7 +59,7 @@ const labels = {
     recovery: 'تصحيحات محلية', symbols: 'الرموز المستعادة', order: 'تصحيح ترتيب القراءة',
     ocr: 'تحتاج إلى التعرّف على النص (OCR)', partial: 'النص جزئي. قد تكون بعض الصور أو الرموز مفقودة.',
     coverage: (usable: number, partial: number) => `يتوفر النص في ${usable.toLocaleString('ar')} صفحة، منها ${partial.toLocaleString('ar')} بنص جزئي.`,
-    textLimit: 'لم تُعالج الصفحة. بلغ نص الملف الحد الأقصى وهو ٢٥٦ كيبيبايت.',
+    textLimit: 'لم تُعالج الصفحة. يتجاوز نص هذا الجزء الحد الأقصى للمعالجة.',
     noText: 'لا توجد صفحات بنص قابل للاستخدام. أعد التجهيز أو استبدل الملف في مودل.',
   },
 }
