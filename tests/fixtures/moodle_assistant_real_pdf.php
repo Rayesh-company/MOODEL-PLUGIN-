@@ -116,7 +116,7 @@ if ($mode !== 'seed' || $group || count($argv) !== 5) {
 
 [, , , $book, $profile] = $argv;
 $originalCmid = match($profile) {
-    'electronics', 'electronics-adaptive', 'electronics-large', 'scan', 'mixed-native' => 165,
+    'electronics', 'electronics-adaptive', 'electronics-large', 'scan', 'textbook', 'mixed-native' => 165,
     'fa94' => 159,
     default => throw new InvalidArgumentException('Unknown benchmark PDF'),
 };
@@ -127,13 +127,17 @@ if (count($config['sources']) !== 1 || $config['sources'][0]['kind'] !== 'pdf') 
     throw new RuntimeException('Benchmark requires one linked PDF');
 }
 $isscan = $profile === 'scan';
+$istextbook = $profile === 'textbook';
 $fileRef = $DB->get_record('local_aiquizgen_mpsource', ['id' => $isscan ? 132 : $config['sources'][0]['id'],
     'courseid' => $course->id]);
 $storage = get_file_storage();
-$file = $fileRef ? $storage->get_file_by_id($fileRef->storedfileid) : false;
+$file = $fileRef && !$istextbook ? $storage->get_file_by_id($fileRef->storedfileid) : false;
 $expected = $isscan ? 'cb70fd767c609621ed75bc44b7af96f7fd3840d3' : $config['sources'][0]['revision'];
 $fixturepath = '/tmp/' . $tag . '.pdf';
-if ($isscan && !$file && is_file($fixturepath)) {
+if ($istextbook) {
+    $expected = '2cbe57b7d5140dce94815e5c441a80c8aae6d99e';
+}
+if (($isscan || $istextbook) && !$file && is_file($fixturepath)) {
     $revision = sha1_file($fixturepath);
 } else {
     $revision = $file ? $file->get_contenthash() : false;
@@ -157,7 +161,7 @@ $module = static fn($type) => (object)[
 $resource = add_moduleinfo($module('resource'), $course);
 $filerecord = [
     'contextid' => context_module::instance($resource->coursemodule)->id, 'component' => 'mod_resource',
-    'filearea' => 'content', 'itemid' => 0, 'filepath' => '/', 'filename' => $file ? $file->get_filename() : 'benchmark-scan.pdf',
+    'filearea' => 'content', 'itemid' => 0, 'filepath' => '/', 'filename' => $file ? $file->get_filename() : 'benchmark-' . $profile . '.pdf',
     'mimetype' => 'application/pdf', 'sortorder' => 1,
 ];
 if ($profile === 'electronics-large') {
@@ -210,4 +214,4 @@ if ($profile === 'mixed-native') {
 $assistant = add_moduleinfo($input, $course);
 $transaction->allow_commit();
 echo json_encode(['cmid' => $assistant->coursemodule, 'sourceCmid' => $resource->coursemodule,
-    'revision' => $copy->get_contenthash()], JSON_THROW_ON_ERROR);
+    'sourceId' => $ref['id'], 'revision' => $copy->get_contenthash()], JSON_THROW_ON_ERROR);

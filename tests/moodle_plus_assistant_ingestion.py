@@ -104,7 +104,9 @@ while time.monotonic() < deadline:
     query = """
     SELECT id, asset.moodle_pdf.profile AS profile, asset.moodle_pdf.revision AS revision,
         (asset.moodle_pdf.page_count ?? array::len(asset.moodle_pdf.pages ?? [])) AS pages, string::len(full_text ?? "") AS chars,
-        string::contains(full_text ?? "", "vo = vi when vi = 10 V.") AS exact_formula
+        string::contains(full_text ?? "", "vo = vi when vi = 10 V.") AS exact_formula,
+        string::contains(full_text ?? "", "(12 V − 0.7 V)/(240 kΩ)") AS bias_fraction,
+        string::contains(full_text ?? "", "−6.13 V") AS negative_voltage
         FROM %s;
     SELECT count() AS vectors FROM source_embedding WHERE source = %s GROUP ALL;
     SELECT status, result.processing_time AS processing_seconds FROM %s;
@@ -125,9 +127,11 @@ while time.monotonic() < deadline:
     if record["status"] in {"error","failed","canceled"}:
         raise SystemExit("Extraction command failed, inspect the saved task handle")
     if record["status"] == "completed" and record["text_ready_s"] is None:
-        assert evidence["profile"] in {"pdfium-v3", "pdfium-v4"}
+        assert evidence["profile"] in {"pdfium-v3", "pdfium-v4", "pdfium-v5"}
         assert evidence["pages"] == 100
         assert evidence["exact_formula"]
+        if evidence["profile"] == "pdfium-v5":
+            assert evidence["bias_fraction"] and evidence["negative_voltage"]
         record.update(text_ready_s=round(time.time() - record["started"], 2), **evidence)
         print(json.dumps(record), flush=True)
     embedding = next((job for job in embeddings if job["status"] == "completed"

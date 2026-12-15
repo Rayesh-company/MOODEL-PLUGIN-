@@ -97,6 +97,35 @@ class MoodlePdfTest(unittest.TestCase):
         layer.get_charbox.side_effect = [(0, 0, 8, 8), (1, 0, 9, 8)]
         self.assertIsNone(glyph("3"))
 
+    def test_fraction_requires_distinct_rows_and_preserves_a_minus(self):
+        layer = Mock()
+        marker = worker.FRACTION_BAR
+        chars = list(marker + "AV−B" + marker)
+        boxes = [(0, 20, 12, 20.5), (1, 23, 6, 30), (8, 10, 13, 17),
+                 (8, 25, 14, 26), (16, 23, 21, 30), (11, 20, 23, 20.5)]
+        layer.get_charbox.side_effect = boxes.__getitem__
+        indexes = list(range(len(boxes)))
+        self.assertEqual(worker.fraction_edits(layer, indexes, indexes, chars), [(0, 6, "(A − B)/(V)")])
+        boxes[2] = (8, 19, 13, 26)
+        self.assertEqual(worker.fraction_edits(layer, indexes, indexes, chars), [])
+        self.assertIsNone(worker.fraction_operand([(1, 3, 5, 9, "x"), (6, 7, 8, 11, "2")]))
+        self.assertIsNone(worker.fraction_operand([(0, 0, 3, 5, "1"), (9, 0, 13, 5, "3")]))
+
+    def test_original_glyph_is_not_a_generated_break(self):
+        layer = Mock()
+        units = "5 k\n\r\nnext"
+        font = "MathematicalPi-One"
+        def font_info(raw, index, buf, size, flags):
+            buf.value = font.encode()
+        with patch.object(worker.raw, "FPDFText_IsGenerated", side_effect=lambda _, i: int(i != 3)), \
+                patch.object(worker.raw, "FPDFText_GetFontInfo", side_effect=font_info):
+            repaired = worker.repair_math_whitespace(layer, units, units, {font: [{10: "Ω"}]})
+            self.assertEqual(repaired, ("5 kΩ\r\nnext",)*2)
+            self.assertEqual(worker.repair_math_whitespace(layer, units, "other", {font: [{10: "Ω"}]}),
+                             (units, "other"))
+            conflict = worker.repair_math_whitespace(layer, units, units, {font: [{10: "Ω"}, {10: "β"}]})
+            self.assertTrue(worker.INVALID_TEXT.search(conflict[1]))
+
     def test_native_frozen_revisions(self):
         gold = json.loads(fixture("gold.json"))
         for name in ("digital.pdf", "digital-v2.pdf"):

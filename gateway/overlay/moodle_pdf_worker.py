@@ -24,14 +24,21 @@ PAGES_PER_RANGE = 16
 INVALID_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd\ufffe\uffff]")
 # Legacy Type 1 glyph names verified against their rendered shapes. The PDF
 # supplies the glyph name for each code through its own Encoding Differences.
+FRACTION_BAR = "\x1f"
 MATH_PI_GLYPHS = {
     "MathematicalPi-One": {
+        "H11002": "−", "H11032": "′", "H9270": "τ",
+        # The long bar separates stacked operands, whose reading order
+        # is ambiguous. Keep a visible gap even when its byte is a tab.
+        "H5007": FRACTION_BAR,
         "H11001": "+", "H11005": "=", "H11017": "≦", "H11022": ">",
         "H11271": "≫", "H11349": "≤", "H11350": "≥", "HS11350": "≱",
         "H9001": "A", "H9004": "Δ", "H9024": "Ω", "H9251": "α", "H9252": "β", "H9262": "μ",
     },
-    "MathematicalPi-Three": {"H11061": "≅", "H20648": "∥"},
-    "MathematicalPi-Four": {"H11549": "=", "H11557": "∞"},
+    "MathematicalPi-Three": {"H11061": "≅", "H20648": "∥", "H20904": "|",
+                              "H20841": "|", "H20898": "(", "H20899": ")"},
+    "MathematicalPi-Four": {"H11549": "=", "H11557": "∞", "H11546": "−",
+                             "H9024": "Ω", "H9262": "μ"},
     "MathematicalPi-Six": {"H11018": ":"},
 }
 
@@ -65,7 +72,9 @@ def read_font_encodings(stream, pdf_page, name2unicode, resolve1, literal_name):
                     continue
                 glyph = literal_name(entry)
                 value = MATH_PI_GLYPHS.get(name, {}).get(glyph)
-                if value is None:
+                if value == FRACTION_BAR:
+                    values[code] = FRACTION_BAR
+                elif value is None:
                     try:
                         value = name2unicode(glyph)
                     except (KeyError, ValueError):
@@ -77,13 +86,91 @@ def read_font_encodings(stream, pdf_page, name2unicode, resolve1, literal_name):
         yield encodings
 
 
-def repair_control_glyphs(layer, text, encodings):
+def fraction_operand(row):
+    """Read a single baseline with optional lowered subscripts, never powers."""
+    row.sort()
+    if not row:
+        return None
+    bottoms = [b for _, b, _, _, c in row if c.isalnum()]
+    if not bottoms or max(t for _, _, _, t, _ in row) - min(bottoms) > 14:
+        return None
+    # Raised numerals must not be joined to the preceding base as digits.
+    if any(c.isdigit() and b > min(bottoms)+2.5 for _, b, _, _, c in row):
+        return None
+    text = ""
+    edge = None
+    depth = 0
+    for left, bottom, right, top, char in row:
+        depth += int(char == "(") - int(char == ")")
+        if depth < 0:
+            return None
+        if not re.fullmatch(r"[a-zA-Z0-9αβμΩΔ.′+−()]", char):
+            return None
+        if edge is not None:
+            if not -3 <= left - edge <= 7:
+                return None
+            if char.isdigit() and text[-1].isdigit():
+                if left-edge > 3.2:
+                    return None
+            elif left-edge > 2.5 and char not in "+−" and text[-1] not in "+−":
+                text += " "
+        text += char
+        edge = right
+    if depth or text[-1] in "+−.":
+        return None
+    return re.sub(r"(?<=\S)([+−])", r" \1 ", text)
+
+
+def fraction_edits(layer, indexes, positions, result):
+    """Use only connected horizontal bars and two distinct rows of source glyphs."""
+    bars = [i for i in positions if result[i] == FRACTION_BAR]
+    if not bars or len(bars) > 80:
+        return []
+    boxes = {p: layer.get_charbox(i) for i, p in zip(indexes, positions) if result[p].strip() or p in bars}
+    groups = []
+    for pos in sorted(bars, key=lambda p: boxes[p][0]):
+        x, y, right, top = boxes[pos]
+        if not (0 < top-y <= 1.5 and right-x >= 2):
+            continue
+        for group in groups:
+            if abs(y-group[1]) < .5 and x <= group[2] + .7:
+                group[2] = max(right, group[2])
+                group[3].add(pos)
+                break
+        else:
+            groups.append([x, y, right, {pos}])
+    edits = []
+    for left, y, right, markers in groups:
+        # Scale the search band down for inline fractions in small type.
+        band = min(14, max(6, (right-left)*1.3))
+        rows = [[], []]
+        selected = set(markers)
+        for pos, (x, bottom, end, top) in boxes.items():
+            if pos in markers or not left <= (x+end)/2 <= right or abs((bottom+top)/2-y) > band:
+                continue
+            if (bottom < y+.5 and top > y-.5) or x < left-1 or end > right+1:
+                break
+            rows[int(top < y)].append((x, bottom, end, top, result[pos]))
+            selected.add(pos)
+        else:
+            start, stop = min(selected), max(selected)+1
+            if any(start <= pos < stop and pos not in selected for pos in boxes):
+                continue
+            numerator, denominator = map(fraction_operand, rows)
+            if numerator and denominator:
+                edits.append((start, stop, f"({numerator})/({denominator})"))
+    edits.sort()
+    if any(a[1] > b[0] for a, b in zip(edits, edits[1:])):
+        return []
+    return edits
+
+
+def repair_control_glyphs(layer, text, encodings, units, info):
     if not INVALID_TEXT.search(text):
         return text
     # Compare offsets after ignoring PDFium's generated CR/LF characters.
     # An unaligned text layer must remain untouched until damage is marked below.
-    indexes = [i for i in range(layer.count_chars())
-               if raw.FPDFText_GetUnicode(layer.raw, i) not in (10, 13)]
+    indexes = [i for i, char in enumerate(units) if char not in "\r\n"]
     positions = [i for i, char in enumerate(text) if char not in "\r\n"]
     if len(positions) != len(indexes):
         return text
@@ -103,7 +190,27 @@ def repair_control_glyphs(layer, text, encodings):
             font_name.value.decode("utf-8", "replace").split("+")[-1], [])}
         if len(mapped) == 1 and None not in mapped:
             result[position] = mapped.pop()
-    return "".join(result)
+    if FRACTION_BAR in result and not info.get("orderEdits") and not info.get("symbolChecks") and len(units) <= 8192:
+        try:
+            edits = fraction_edits(layer, indexes, positions, result)
+        except (ValueError, OverflowError, pdfium.PdfiumError):
+            edits = []
+        if edits:
+            # Merge the original PDF boxes when a stacked expression becomes one line.
+            boxes = info.get("lineBoxes", [])
+            for start, stop, replacement in reversed(edits):
+                first = len(re.findall(r"\r\n?|\n", text[:start].lstrip(" \t\r\n"))) + 1
+                delta = len(re.findall(r"\r\n?|\n", text[start:stop]))
+                merged = {}
+                for n, x, y, right, top in boxes:
+                    n = n if n <= first else max(first, n-delta)
+                    a, b, c, d = merged.get(n, (x, y, right, top))
+                    merged[n] = (min(a, x), min(b, y), max(c, right), max(d, top))
+                boxes = [[n, *bounds] for n, bounds in merged.items()]
+                result[start:stop] = [replacement]
+            if boxes:
+                info["lineBoxes"] = boxes
+    return "".join(result).replace(FRACTION_BAR, "\x01").replace("\x1e", "\x01")
 
 
 def emit(value):
@@ -228,13 +335,77 @@ def line_boxes(layer, units, visible=None):
     return boxes
 
 
-def native_text(page, layer):
+def repair_math_whitespace(layer, units, bounded, encodings):
+    """Distinguish embedded glyphs from layout breaks before indexing lines."""
+    fonts = {name: maps for name, maps in encodings.items() if name in MATH_PI_GLYPHS
+             and any(code in mapping for mapping in maps for code in (9, 10, 13))}
+    if not fonts:
+        return units, bounded
+    # Match the spaces between unchanged non-break runs. PDFium can drop
+    # generated CRLF pairs in bounded text. Never move a symbol across a run.
+    source = list(units)
+    visible = list(bounded)
+    offset = 0
+    for match in re.finditer(r"[\r\n]+|\t|[^\t\r\n]+", units):
+        run = match.group()
+        if run[0] not in "\t\r\n":
+            if not bounded.startswith(run, offset):
+                return units, bounded
+            offset += len(run)
+            continue
+        end = offset
+        if run == "\t":
+            if bounded[offset:offset+1] != run:
+                return units, bounded
+            end += 1
+        else:
+            while end < len(bounded) and bounded[end] in "\r\n":
+                end += 1
+        for index in range(match.start(), match.end()):
+            if raw.FPDFText_IsGenerated(layer.raw, index) != 0:
+                continue
+            buf = ctypes.create_string_buffer(256)
+            raw.FPDFText_GetFontInfo(layer.raw, index, buf, len(buf), None)
+            maps = fonts.get(buf.value.decode("utf-8", "replace").split("+")[-1])
+            if not maps:
+                continue
+            code = ord(units[index])
+            mapped = {mapping.get(code) for mapping in maps}
+            # An unresolved fraction must be marked after the line-box pass.
+            value = mapped.pop() if len(mapped) == 1 else None
+            value = value if value and len(value) == 1 else "\x1e"
+            if bounded[offset:end] == run:
+                pos = offset + index - match.start()
+            elif end-offset == 1 and run.count(units[index]) == 1 and bounded[offset] == units[index]:
+                pos = offset
+            else:
+                continue
+            source[index] = visible[pos] = value
+        offset = end
+    if offset != len(bounded):
+        return units, bounded
+    return "".join(source), "".join(visible)
+
+
+def native_text(page, layer, encodings=None):
     """PDFium can silently omit reversed UTF-16 pairs in bidirectional runs."""
     bounded = layer.get_text_bounded()
     count = layer.count_chars()
     if not count or count > 32768:
         return bounded, {}
     units = "".join(chr(raw.FPDFText_GetUnicode(layer.raw, i)) for i in range(count))
+    if encodings:
+        # Never treat a literal input control as a fraction marker.
+        units = units.replace(FRACTION_BAR, "\x01")
+        bounded = bounded.replace(FRACTION_BAR, "\x01")
+        units, bounded = repair_math_whitespace(layer, units, bounded, encodings)
+    text, info = decode_units(page, layer, units, bounded)
+    if encodings is not None:
+        text = repair_control_glyphs(layer, text, encodings, units, info)
+    return text, info
+
+
+def decode_units(page, layer, units, bounded):
     encoded = units.encode("utf-16-le", "surrogatepass")
     if encoded.decode("utf-16-le", "ignore") != bounded:
         if re.sub(r"[\r\n]", "", units) == re.sub(r"[\r\n]", "", bounded):
@@ -279,9 +450,7 @@ def native_text(page, layer):
 
 def inspect_page(page, encodings=None):
     with closing(page.get_textpage()) as layer:
-        text, info = native_text(page, layer)
-        if encodings is not None:
-            text = repair_control_glyphs(layer, text, encodings)
+        text, info = native_text(page, layer, encodings)
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     if text:
         result = {"status": "readable", **info}

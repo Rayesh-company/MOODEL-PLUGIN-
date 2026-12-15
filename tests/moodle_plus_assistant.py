@@ -635,6 +635,35 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["citations"][0]["quote"], condition + " " + event)
         self.assertEqual(model.ainvoke.await_count, 3)
 
+    async def test_figure_format_recovery_uses_verified_excerpt_ids(self):
+        quote = "In Fig. 3.14, D3 conducts above the threshold of 8 V."
+        self.source["pages"] = [{"number": 7, "status": "readable", "text": quote}]
+        self.request.question = "What happens at 8 V on page 7 in figure 3.14?"
+        for reply, verdict, expected in [
+            ("EVIDENCE 1.1\nD3 conducts above 8 V.", "supported", True),
+            ("EVIDENCE 1.1\nD3 conducts below 8 V.", "unsupported", False),
+            ("EVIDENCE 1.9\nD3 conducts above 8 V.", "supported", False),
+        ]:
+            model = AsyncMock()
+            async def answer(payload, **_):
+                context = json.loads(payload[1].content)
+                if "requested_page_passages" in context:
+                    self.assertIn("D3 conducts", context["citations"][0])
+                    self.assertGreaterEqual(_["max_tokens"], 1000)
+                    return AIMessage(content=verdict)
+                if "evidence_choices" in context:
+                    return AIMessage(content=reply)
+                return AIMessage(content='{"answer":"broken')
+            model.ainvoke.side_effect = answer
+            with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": self.source}), \
+                    patch("api.moodle_assistant_api.provision_langchain_model", return_value=model):
+                result = await ask(self.request)
+            self.assertEqual(bool(result["answer"]), expected)
+            if expected:
+                self.assertEqual(result["answer"], "D3 conducts above 8 V.")
+                self.assertIn(result["citations"][0]["quote"], quote)
+                self.assertEqual(len(result["usage"]), 3)
+
     async def test_prepared_pdf_requires_exact_notebook_source_and_revision(self):
         from api.moodle_assistant_api import PdfStatusRequest, pdf_status
         document = {"key": "file:42", "kind": "prepared_pdf", "revision": "a" * 40}

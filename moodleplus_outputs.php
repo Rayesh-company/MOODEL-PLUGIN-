@@ -52,7 +52,7 @@ function local_aiquizgen_output_proof(mixed $proof): array {
             }
         } else if (array_key_exists('pages', $dependency) || array_key_exists('profile', $dependency)) {
             $pages = $dependency['pages'] ?? null;
-            if (!in_array($dependency['profile'] ?? null, ['pdfium-v1', 'pdfium-v2', 'pdfium-v3', 'pdfium-v4'], true)
+            if (!in_array($dependency['profile'] ?? null, ['pdfium-v1', 'pdfium-v2', 'pdfium-v3', 'pdfium-v4', 'pdfium-v5'], true)
                     || !is_array($pages) || !array_is_list($pages)
                     || !$pages || count($pages) > moodle_plus_outputs::MAX_PDF_PAGES) {
                 local_aiquizgen_output_response(400);

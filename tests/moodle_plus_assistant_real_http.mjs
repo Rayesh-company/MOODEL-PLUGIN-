@@ -5,6 +5,11 @@ import { login } from './fixtures/moodle_login.mjs';
 
 const [profile = 'electronics', origin = 'http://127.0.0.1:18880', username = 'student.a', activityId] = process.argv.slice(2);
 const configs = {
+  equations: {
+    cmid: 165,
+    questions: ['در صفحه ۵۹ با استفاده از رابطه ۴٫۴ مقدار جریان IBQ چطور محاسبه شده است؟',
+                'طبق بخش (d) حل در صفحه ۵۹، ولتاژ VBC چند ولت است و علامت آن چه معنایی دارد؟'],
+  },
   contents: {
     cmid: 165,
     questions: ['موضوعات اصلی جزوه را به ترتیب و با شمارهٔ صفحه فهرست کن.',
@@ -110,6 +115,18 @@ for (const question of questions) {
   const result = { question, answer, elapsedMs: elapsed, citations: refs, thread: view.href };
   console.log(JSON.stringify(result));
   results.push(result);
+}
+if (profile === 'equations') {
+  const [bias, voltage] = results;
+  const normalize = s => s.replace(/[۰-۹]/g, c => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c))).replace(/٫/g, '.');
+  assert.match(normalize(bias.answer), /47\.08/);
+  assert.match(bias.answer, /میکرو|[μµu]A/i);
+  assert.ok(bias.citations.some(({quote}) => quote.includes('(12 V − 0.7 V)/(240 kΩ)')));
+  assert.match(normalize(voltage.answer), /6\.13/);
+  assert.match(voltage.answer, /منفی|[−-]/);
+  assert.match(voltage.answer, /معکوس|وارون/);
+  assert.ok(voltage.citations.some(({quote}) => quote.includes('−6.13 V')));
+  process.exit(0);
 }
 if (profile === 'contents') {
   const [outline, followup] = results;

@@ -36,6 +36,8 @@ def metrics(pages):
         "pages_with_locations": sum(bool(p.get("lineBoxes")) for p in pages),
         "pages_with_control_characters": sum(bool(re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", t)) for t in texts),
         "total_chars": sum(map(len, texts)),
+        "missing_symbol_markers": sum(t.count("\ufffd") for t in texts),
+        "fraction_separators": sum(t.count(")/(") for t in texts),
     }
 
 
@@ -58,10 +60,32 @@ async def main():
             "Z2 will then “turn on” (as a Zener diode)"]
     old_p4 = " ".join(old[3]["text"].split())
     assert all(value in p4 for value in gold)
+    # Check printed signs and units where the embedded font uses control
+    # codes, including ASCII tab, carriage return and newline.
+    p59 = " ".join(pages[58]["text"].split())
+    for phrase in ("47.08 μA", "12 V − (2.35 mA)(2.2 kΩ)", "0.7 V − 6.83 V", "−6.13 V"):
+        assert phrase in p59, phrase
+    assert "IC′RC" in pages[75]["text"]
+    assert "β" in pages[33]["text"]
+    assert "5τ" in pages[20]["text"]
+    for phrase in ("(VCC − VBE)/(RB)", "(12 V − 0.7 V)/(240 kΩ)"):
+        assert phrase in p59, phrase
+    assert "(20 V)/(8 mA)" in pages[85]["text"]
+    assert "(10 V)/(8 mA)" in pages[1]["text"]
+    assert "(RLVi)/(RL + R)" in " ".join(pages[0]["text"].split())
     assert metrics(pages)["pages_with_control_characters"] == 0
     assert len(pages) == 100 and all(moodle_pdf.usable_page(p) for p in pages)
     assert all(p.get("lineBoxes") for p in pages)
-    assert len(p4) > 400 and "\ufffd" in "\n".join(p.get("text", "") for p in pages)
+    assert len(p4) > 400
+    assert [p["number"] for p in pages if "\ufffd" in p.get("text", "")] == [99]
+    assert pages[98]["status"] == "unprocessed"  # Printed equation 4.49 lacks an opening parenthesis.
+    assert "(ICsat)/(βdc)" in pages[92]["text"]
+    assert "(3.11 V)/(1.2 kΩ)" in pages[74]["text"]
+    for page in pages:
+        assert all(1 <= box[0] <= len(page["text"].splitlines()) for box in page["lineBoxes"])
+    eq_line = next(i for i, line in enumerate(pages[58]["text"].splitlines(), 1) if "(240 kΩ)" in line)
+    assert any(n == eq_line and x <= 2840 and y <= 5185 and right >= 4070 and top >= 5380
+               for n, x, y, right, top in pages[58]["lineBoxes"])
     assert assistant.outline_review(pages, list(assistant.pdf_chunks("file:137", pages)))
 
     # Verify a legacy index still validates and a changed index cannot validate.
@@ -70,7 +94,11 @@ async def main():
                     "pages": [[old[0]["status"], len(legacy_text), {}]]}
     legacy_index["revision"] = moodle_pdf._revision(legacy_text, legacy_index["sha256"],
                                                    legacy_index["pages"], moodle_pdf.LEGACY_PROFILE)
-    assert moodle_pdf.source_pages(legacy_text, legacy_index)[0]["text"] == legacy_text
+    for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4"):
+        prior = dict(legacy_index, profile=profile, revision=moodle_pdf._revision(
+            legacy_text, legacy_index["sha256"], legacy_index["pages"], profile))
+        assert moodle_pdf.source_pages(legacy_text, prior)[0]["text"] == legacy_text
+    assert moodle_pdf.PROFILE == "pdfium-v5"
     try:
         moodle_pdf.source_pages(legacy_text + " altered", legacy_index)
     except ValueError:

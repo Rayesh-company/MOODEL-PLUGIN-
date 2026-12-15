@@ -22,8 +22,8 @@ from open_notebook.utils.moodle_pdf_worker import MAX_BYTES, MAX_PAGES, PAGES_PE
 
 
 WORKER_PATH = Path(__file__).with_name("moodle_pdf_worker.py")
-PROFILE = "pdfium-v4"
-PRIOR_RANGE_PROFILE = "pdfium-v3"
+PROFILE = "pdfium-v5"
+PRIOR_RANGE_PROFILES = {"pdfium-v3", "pdfium-v4"}
 LEGACY_PROFILE = "pdfium-v2"
 _prepared = OrderedDict()
 _pending = {}
@@ -223,7 +223,7 @@ def source_pages(text, index):
     if not isinstance(index, dict) or not re.fullmatch("[0-9a-f]{64}", str(index.get("sha256"))):
         raise ValueError("Invalid PDF identity")
     profile = index.get("profile", LEGACY_PROFILE)
-    if profile not in {PROFILE, PRIOR_RANGE_PROFILE, LEGACY_PROFILE}:
+    if profile not in {PROFILE, *PRIOR_RANGE_PROFILES, LEGACY_PROFILE}:
         raise ValueError("Unknown PDF extraction profile")
     entries = index.get("pages")
     if isinstance(entries, str):

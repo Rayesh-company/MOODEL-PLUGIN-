@@ -279,7 +279,7 @@ def contents_rows(pages, parts):
                     continue
             elif match:
                 key, title = match.groups()
-                if title[0].islower() or re.search(r"[.!?:;]\s|[.!?:;]$", title):
+                if title[0].islower() or re.search(r"[−+×÷]\d", title) or re.search(r"[.!?:;]\s|[.!?:;]$", title):
                     continue
                 header = re.fullmatch(r"(.{4,90})\s+\d{1,4}", title)
                 if header and (header[1].isalpha() or header[1].istitle()):
