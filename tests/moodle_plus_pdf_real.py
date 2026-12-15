@@ -123,7 +123,15 @@ async def main():
         ["50 47.08 2.35 6.83", "100 47.08 4.71 1.64"],
         ["50 40.1 2.01 13.97", "100 36.3 3.63 9.11"],
     ]
-    assert assistant.outline_review(pages, list(assistant.pdf_chunks("file:137", pages)))
+    selected, groups = assistant.outline_review(pages, list(assistant.pdf_chunks("file:137", pages)))
+    recovery = assistant.review_excerpt_fallback(assistant.EvidenceSelection(selected, "fa", groups))
+    excerpts = recovery["citations"]
+    assert len(excerpts) == 5 and not recovery["answer"]
+    assert "Zener" in excerpts[0]["quote"] and "load resistance" in excerpts[0]["quote"]
+    assert "impedance-matching" in excerpts[2]["quote"]
+    for entry in excerpts:
+        assert entry["lineBoxes"] and not entry["quote"].endswith(("Eq.", "Fig."))
+        assert entry["quote"] in " ".join(pages[entry["page"]-1]["text"].split())
 
     # Verify a legacy index still validates and a changed index cannot validate.
     legacy_text = old[0]["text"]
@@ -200,6 +208,8 @@ async def main():
     with patch.object(retrieval, "semantic_scores", side_effect=adverse):
         evidence = await assistant.passages(request)
     assert any(anchor in p["text"] for p in evidence.parts)
+    fallback = assistant.verified_excerpt_fallback(request, evidence.parts)
+    assert [(c["page"], c["quote"]) for c in fallback["citations"]] == [(4, anchor)]
     assert 5 in [p["page"] for p in evidence.parts], "The continuation page must be in context"
     print(json.dumps({"pdf_sha1": digest, "contents_citations": len(references), "baseline": metrics(old), "candidate": metrics(pages),
                       "gold_fields_baseline": sum(s in old_p4 for s in gold),

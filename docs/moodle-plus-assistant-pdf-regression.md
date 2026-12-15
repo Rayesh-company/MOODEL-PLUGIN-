@@ -184,3 +184,9 @@ Run `python tests/moodle_plus_pdf_500.py <patched-export> reader-500.pdf`. The t
 Run `python tests/moodle_plus_pdf_links.py "01-Introduction to SE.pdf" "02-D&A Principles.pdf" "فصل دوم (1).pdf"` with the original files. The test verifies file hashes and compares directed node pairs against manually checked regions on eight pages. All 46 links matched, and three control pages produced no links. Run `python tests/moodle_plus_pdf_arrows.py` separately to check arrowheads on the electronics book.
 
 These draft links describe geometry only. Rotated pages and unsupported shapes can produce no candidates. Check labels, direction and meaning visually before use. Neither tentative labels nor inferred connections enter assistant evidence.
+
+## Evidence during provider outages
+
+The real PDF regression requires five located review excerpts, including the Zener load condition and the common-collector impedance explanation. Reject a result that ends at a reference abbreviation. For the Persian follow-up, require the exact page 4 quote even when semantic ranking favors unrelated pages. The assistant unit suite also checks two points sharing a single passage and a changed source revision.
+
+The live quota replay produced excerpts from pages 1, 23, 38, 54 and 96. A separate replay supplied a prior Persian point and its original page 4 citation. The follow-up retained the 20 V quote. This verifies recovery with supplied history. The generated two-turn check still requires provider credit.

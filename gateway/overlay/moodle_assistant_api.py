@@ -280,7 +280,7 @@ def followup_terms(text):
                     for i in range(1, len(term)-1) if term[i] == "ی"}
 
 
-def prior_evidence(request, parts):
+def prior_references(request, parts):
     """Use only exact quotations that still exist in the authorized revision."""
     revisions = {document.key: document.revision for document in request.documents}
     terms = followup_terms if words(request.question) & FOLLOWUP_FILLER else topic_words
@@ -299,15 +299,21 @@ def prior_evidence(request, parts):
             refs = [ref for point, ref in zip(points, refs) if not current or current & terms(point)]
         matched = []
         for ref in refs:
-            if revisions.get(ref.key) != ref.revision or (pages and ref.page not in pages):
+            if (revisions.get(ref.key) != ref.revision or (pages and ref.page not in pages)
+                    or not ref.quote.strip() or "\ufffd" in ref.quote):
                 continue
             match = next((p for p in parts if p["key"] == ref.key and p["page"] == ref.page
-                          and ref.quote in p["text"]), None)
+                          and ref.quote in p["text"]
+                          and exact_source_quote(ref.quote, p["text"])), None)
             if match is not None:
-                matched.append(match)
+                matched.append((match, ref))
         if matched:
             return matched[:5]
     return []
+
+
+def prior_evidence(request, parts):
+    return [part for part, _ in prior_references(request, parts)]
 
 
 def nearby_evidence(parts, anchors):
@@ -1005,18 +1011,39 @@ def record_chat_usage(call, message):
             call[field] = value
 
 
+def review_sentences(text):
+    """Find contiguous prose without mistaking decimal or reference dots for stops."""
+    masked = re.sub(r"(?<=\d)\.(?=\d)|(?i:(?<=\bFig)\.|(?<=\bEq)\.)|(?<=\b[A-Z])\.(?=\s+[A-Z])",
+                    "_", text)
+    start = 0
+    for end in re.finditer(r"[.!?؟。](?=\s|$)", masked):
+        sentence = text[start:end.end()].strip()
+        start = end.end()
+        if not 25 <= len(sentence) <= 300 or "\ufffd" in sentence:
+            continue
+        if not re.search(r"(?i:\b(?:Fig|Eq))\.$", sentence):
+            yield sentence
+
+
+def review_sentence_quality(pair):
+    """Prefer standalone prose. Retain complete formulas if no prose is available."""
+    sentence = pair[1]
+    labels = re.search(r"(?:\b[A-Z]{1,3}\s+){5}|(?i:\b(?:Fig(?:ure)?|Eq|Chapter)\b)|=", sentence)
+    heading = re.search(r"\b[A-Z]{3,}\s+[A-Z]{3,}\b", sentence) or re.match(r"(?:[A-Z][\w-]*,?\s+){4}", sentence)
+    return (not labels, not heading and not sentence[0].islower(), len(words(sentence)))
+
+
 def review_excerpt_fallback(evidence):
     """Offer original excerpts without releasing any of an unfinished review."""
     citations = []
     for group in evidence.review_groups:
         focused = [n for n in group if evidence.parts[n-1].get("review_focus")]
-        options = excerpt_options(evidence.parts, focused or group)
-        for key, excerpts in options.items():
-            quote = next((s for s in excerpts if s.endswith((".", "؟", "!", "?"))
-                          and not any(c["quote"] == s for c in citations)), None)
-            if quote:
-                citations.extend(source_citations([Citation(passage=int(key), quote=quote)], evidence.parts))
-                break
+        candidates = [(n, quote) for n in focused or group
+                      for quote in review_sentences(evidence.parts[n-1]["text"])
+                      if not any(c["quote"] == quote for c in citations)]
+        if candidates:
+            number, quote = max(candidates, key=review_sentence_quality)
+            citations.extend(source_citations([Citation(passage=number, quote=quote)], evidence.parts))
     if citations:
         return {"answer": "", "citations": citations, "notice": "verified_excerpt_only"}
     return {"answer": "", "citations": []}
@@ -1024,17 +1051,11 @@ def review_excerpt_fallback(evidence):
 
 def verified_excerpt_fallback(request, parts):
     """Offer attested source excerpts if a generated explanation could not be verified."""
-    anchors = prior_evidence(request, parts)
-    revisions = {document.key: document.revision for document in request.documents}
     citations = []
-    for index, part in enumerate(parts, 1):
-        if part not in anchors:
-            continue
-        matched = next((ref for turn in reversed(request.history) for ref in turn.citations
-                        if ref.key == part["key"] and ref.revision == revisions.get(ref.key) and ref.page == part["page"]
-                        and ref.quote in part["text"] and "\ufffd" not in ref.quote), None)
-        if matched:
-            citations.extend(source_citations([Citation(passage=index, quote=matched.quote)], parts))
+    for part, ref in prior_references(request, parts):
+        if not any(c["key"] == ref.key and c["page"] == ref.page and c["quote"] == ref.quote
+                   for c in citations):
+            citations.extend(source_citations([Citation(passage=1, quote=ref.quote)], [part]))
     if not citations:
         figure_passages = [i for i, part in enumerate(parts, 1) if part.get("figure_match")]
         excerpts = excerpt_options(parts, figure_passages, [request.question])

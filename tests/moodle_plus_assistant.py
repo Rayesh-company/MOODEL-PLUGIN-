@@ -15,6 +15,7 @@ from api.moodle_assistant_api import (
     CitedReviewPoint, EvidenceSelection, Request, ask, check_review_claims, passages, pdf_chunks, verify,
 )
 from api import moodle_assistant_retrieval as retrieval
+from api.moodle_assistant_api import review_excerpt_fallback, verified_excerpt_fallback
 from fastapi import HTTPException
 from langchain_core.messages import AIMessage
 
@@ -907,6 +908,28 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(retrieval, "semantic_scores", side_effect=semantic):
             picked = await retrieval.rank_passages("notebook:test", "سیم نمونه از چیست؟", "", parts)
         self.assertIn(target, picked)
+
+    def test_followup_keeps_the_matched_quote_when_points_share_a_passage(self):
+        quotes = ["Temperature increases as the air warms.", "A barometer measures atmospheric pressure."]
+        part = dict(key="source:weather", page=1, paragraph=1, text=" ".join(quotes))
+        refs = [dict(key=part["key"], page=1, paragraph=1, revision=self.source["revision"],
+                     quote=q) for q in quotes]
+        request = Request(notebook="notebook:book", question="Explain pressure",
+                          documents=self.request.documents, history=[dict(question="Review",
+                          answer="1. Temperature\n2. Pressure", citations=refs)])
+        result = verified_excerpt_fallback(request, [part])
+        self.assertEqual([c["quote"] for c in result["citations"]], [quotes[1]])
+        request.history[0].citations[1].revision = "f" * 40
+        self.assertIsNone(verified_excerpt_fallback(request, [part]))
+
+    def test_review_avoids_partial_equations_and_diagram_labels(self):
+        quote = "A loss of pressure reduces the boiling point of water."
+        text = ("A B C D E F G H Figure 1.2 Nodes of the diagram showing each element. "
+                "The calculation uses the formula in Eq. (3.4) and the samples in Fig. 2. "
+                + quote)
+        part = dict(key="source:weather", page=1, paragraph=1, text=text)
+        result = review_excerpt_fallback(EvidenceSelection([part], "en", ((1,),)))
+        self.assertEqual(result["citations"][0]["quote"], quote)
 
     async def test_failed_answer_still_exposes_an_attested_followup_excerpt(self):
         quote = "The galvanometer measures current."
