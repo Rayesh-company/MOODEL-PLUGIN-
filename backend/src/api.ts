@@ -7,12 +7,16 @@ import { ProcessingError } from './jobs.ts';
 import type { JobInput, ProcessingJobs, Workload } from './jobs.ts';
 import { maxMediaBytes, mediaIntent, wavDurationMs } from './media.ts';
 import { indexInput, publicationInput, searchInput } from './knowledge.ts';
+import { assistantInput, runAssistant } from './assistant.ts';
+import type { AssistantProvider } from './assistant.ts';
+import { AssistantRequests } from './assistant-requests.ts';
 
 const maxBodyBytes = 256 * 1024;
 const maxIntentDepth = 32;
 const jobRoute = /^\/v1\/jobs\/([\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})(\/cancellation)?$/i;
 const operationsRoute = /^\/v1\/operations(?:\?(.*))?$/;
 const installationIdFormat = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const assistantPollRoute = /^\/v1\/assistant\/answer-requests\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\/poll$/;
 const nonrepresentableCharacters = /[\u0000\uD800-\uDFFF]/u;
 
 /** Enforce the JSON representation accepted by the canonical digest and PostgreSQL JSONB. */
@@ -118,6 +122,8 @@ export interface ProcessingServerOptions {
     tls?: Pick<HttpsServerOptions, 'cert' | 'key'>;
     workloads?: ReadonlySet<Workload>;
     mediaRecordings?: ReadonlyMap<string, { bytes: number; durationMs: number }>;
+    assistantProvider?: AssistantProvider;
+    assistantInstallation?: string;
 }
 
 export function createProcessingServer(jobs: ProcessingJobs, installations: Record<string, string>,
@@ -131,6 +137,7 @@ export function createProcessingServer(jobs: ProcessingJobs, installations: Reco
     const digest = (token: string) => createHash('sha256').update(token).digest();
     const credentials = entries.map(([name, token]) => ({ name, hash: digest(token) }));
     const mediaUploads = new Map<string, number>();
+    const assistantRequests = new AssistantRequests();
     let activeMediaUploads = 0;
 
     const handle = async (request: IncomingMessage, response: ServerResponse) => {
@@ -152,9 +159,13 @@ export function createProcessingServer(jobs: ProcessingJobs, installations: Reco
             const knowledgeIndex = request.method === 'POST' && request.url === '/v1/knowledge/index';
             const knowledgeSearch = request.method === 'POST' && request.url === '/v1/knowledge/search';
             const knowledgeRevoke = request.method === 'POST' && request.url === '/v1/knowledge/revoke';
+            const assistantAnswer = request.method === 'POST' && request.url === '/v1/assistant/answer';
+            const assistantSubmit = request.method === 'POST' && request.url === '/v1/assistant/answer-requests';
+            const assistantPollId = request.method === 'POST' ? request.url?.match(assistantPollRoute)?.[1] : undefined;
+            const assistantOperation = assistantAnswer || assistantSubmit || assistantPollId;
             const keyAction = request.method === 'POST' && (request.url === '/v1/jobs' || request.url === '/v1/jobs/cancellation');
             const installationId = request.headers['x-rayesh-installation-id'];
-            if (erasure || media || knowledgeIndex || knowledgeSearch || knowledgeRevoke ||
+            if (erasure || media || knowledgeIndex || knowledgeSearch || knowledgeRevoke || assistantOperation ||
                 (installationId !== undefined && (route || keyAction))) {
                 if (typeof installationId !== 'string' || !installationIdFormat.test(installationId)) {
                     throw new ProcessingError('installation_identity_required', 400);
@@ -193,6 +204,51 @@ export function createProcessingServer(jobs: ProcessingJobs, installations: Reco
                     throw new ProcessingError('knowledge_index_conflict', 409);
                 }
                 send(response, 200, { ...input, status: 'revoked' });
+                return;
+            }
+
+            if (assistantSubmit || assistantPollId) {
+                const owner = request.headers['x-rayesh-assistant-owner'];
+                if (typeof owner !== 'string' || !/^[\da-f]{32}$/.test(owner)) {
+                    throw new ProcessingError('assistant_owner_required', 400);
+                }
+                if (!options.assistantProvider || (options.assistantInstallation && options.assistantInstallation !== installation)) {
+                    send(response, 200, { status: 'unavailable' });
+                    return;
+                }
+                if (assistantPollId) {
+                    send(response, 200, assistantRequests.poll(installation, owner, assistantPollId));
+                    return;
+                }
+                const input = assistantInput(await readJson(request));
+                if (!input) {
+                    throw new ProcessingError('invalid_assistant_request', 400);
+                }
+                const receipt = assistantRequests.submit(installation, owner, input, options.assistantProvider);
+                send(response, receipt.status === 'pending' ? 202 : 200, receipt);
+                return;
+            }
+
+            if (assistantAnswer) {
+                const input = assistantInput(await readJson(request));
+                if (!input) {
+                    throw new ProcessingError('invalid_assistant_request', 400);
+                }
+                if (!options.assistantProvider || (options.assistantInstallation && options.assistantInstallation !== installation)) {
+                    send(response, 200, { status: 'unavailable' });
+                    return;
+                }
+                const controller = new AbortController();
+                const abort = () => controller.abort();
+                response.once('close', abort);
+                try {
+                    const result = await runAssistant(input, options.assistantProvider, controller.signal);
+                    if (!response.destroyed) {
+                        send(response, 200, result);
+                    }
+                } finally {
+                    response.off('close', abort);
+                }
                 return;
             }
 

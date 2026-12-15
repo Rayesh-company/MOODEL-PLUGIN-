@@ -238,6 +238,14 @@ async function journey(browser, language, viewport) {
         await save.press('Enter');
         await page.waitForURL('**/review.php?*');
         assert.match(await main.innerText(), /مساحت دایره A = πr² · radius r/u);
+        const savedReview = page.url();
+        const regenerate = main.locator('button[name=action][value=regenerate]');
+        assert.equal(await regenerate.count(), 1, 'The question card should offer regeneration from the saved draft.');
+        await regenerate.press('Enter');
+        await page.waitForURL('**/jobs.php?*queued=*');
+        await main.getByText(statusText).waitFor();
+        await page.goto(savedReview);
+        assert.match(await main.innerText(), /مساحت دایره A = πr² · radius r/u);
 
         await main.locator('a[href*="/release.php"]').click();
         await main.locator('form:has(input[name=approve]) button[type=submit]').press('Enter');

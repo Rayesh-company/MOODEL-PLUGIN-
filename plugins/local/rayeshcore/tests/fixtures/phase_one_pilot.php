@@ -139,8 +139,8 @@ try {
     $transcriptcontext = context_module::instance($publication->nativecmid);
     $textfile = $storage->get_file($transcriptcontext->id, 'mod_resource', 'content', 0, '/', transcript_files::TEXT);
     $captions = $storage->get_file($transcriptcontext->id, 'mod_resource', 'content', 0, '/', transcript_files::CAPTIONS);
-    $check($textfile && $captions && str_contains($textfile->get_content(), $approvedtext)
-        && str_starts_with($captions->get_content(), "WEBVTT\n"), 'Native transcript or WebVTT is missing the reviewed material.');
+    $check($textfile && !$captions && str_contains($textfile->get_content(), $approvedtext),
+        'The native File must contain only the reviewed text.');
     $textsource = source_registry::register($course->id, (int) $publication->nativecmid, (int) $textfile->get_id());
     $quizid = course_jobs::enqueue($course->id, $textsource->id, bin2hex(random_bytes(24)), $package->id, [
         'title' => 'Lecture assessment', 'language' => 'en', 'count' => 1, 'types' => ['truefalse'],

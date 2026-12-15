@@ -6,6 +6,7 @@ use mod_rayeshassistant\activity;
 use mod_rayeshassistant\answer;
 use mod_rayeshassistant\answer_output;
 use mod_rayeshassistant\conversation_history;
+use mod_rayeshassistant\generated_explain;
 
 require_once(__DIR__ . '/../../config.php');
 
@@ -22,21 +23,32 @@ $PAGE->set_activity_record($instance);
 $courseid = (int) $access['course']->id;
 $canconfigure = has_all_capabilities(['moodle/course:manageactivities', 'mod/rayeshassistant:configure'], $context);
 $sources = activity::publication_ids((int) $instance->id);
+$generatedpilot = $instance->mode === 'explain' && generated_explain::pilot_publication($cmid) !== null;
 $question = '';
 $response = null;
 $error = false;
+$references = false;
 if (data_submitted()) {
     require_sesskey();
-    $question = required_param('question', PARAM_RAW);
-    try {
-        $response = answer::ask($cmid, $question);
-    } catch (moodle_exception $exception) {
-        if ($exception->errorcode !== 'invalidquestion') {
-            throw $exception;
+    $action = optional_param('assistantaction', 'explain', PARAM_ALPHA);
+    if ($action === 'poll') {
+        $response = answer::poll($cmid);
+    } else {
+        $question = required_param('question', PARAM_RAW);
+        $references = $generatedpilot && $action === 'references';
+        try {
+            $response = answer::prepare($cmid, $question, references: $references, defer: $generatedpilot);
+        } catch (moodle_exception $exception) {
+            if ($exception->errorcode !== 'invalidquestion') {
+                throw $exception;
+            }
+            $question = \core_text::substr($question, 0, answer::MAX_QUESTION_BYTES);
+            $error = true;
         }
-        $question = \core_text::substr($question, 0, answer::MAX_QUESTION_BYTES);
-        $error = true;
     }
+}
+if ($response === null && $generatedpilot && generated_explain::has_pending($cmid)) {
+    $response = answer::outcome('pending', 'explain');
 }
 
 $invalidquestion = get_string('invalidquestion', 'mod_rayeshassistant');
@@ -86,8 +98,20 @@ if ($sources) {
         $attributes['aria-invalid'] = 'true';
     }
     echo html_writer::tag('textarea', s($question), $attributes);
-    echo html_writer::div(html_writer::tag('button', s(get_string('ask', 'mod_rayeshassistant')),
-        ['type' => 'submit', 'class' => 'btn btn-primary']));
+    if ($generatedpilot) {
+        echo html_writer::start_div('d-flex flex-wrap gap-2');
+        echo html_writer::tag('button', s(get_string('generateexplanation', 'mod_rayeshassistant')), [
+            'type' => 'submit', 'class' => 'btn btn-primary', 'name' => 'assistantaction', 'value' => 'explain',
+        ]);
+        echo html_writer::tag('button', s(get_string('findreferences', 'mod_rayeshassistant')), [
+            'type' => 'submit', 'class' => 'btn btn-outline-secondary', 'name' => 'assistantaction', 'value' => 'references',
+        ]);
+        echo html_writer::end_div();
+    } else {
+        $actionlabel = $instance->mode === 'hints' ? 'askhint' : 'ask';
+        echo html_writer::tag('button', s(get_string($actionlabel, 'mod_rayeshassistant')),
+            ['type' => 'submit', 'class' => 'btn btn-primary']);
+    }
     echo html_writer::end_tag('form');
 } else {
     echo html_writer::start_tag('section', ['class' => 'card card-body p-3 p-md-4 mb-4']);
@@ -103,7 +127,25 @@ if ($sources) {
 if ($response !== null) {
     conversation_history::remember($cmid, $question, $response);
     $response = answer::release_buffered($cmid, $response);
-    echo html_writer::div(answer_output::render($cmid, $response), 'card card-body p-3 p-md-4 mb-4');
+    if ($generatedpilot && !$references && $response['status'] === 'unavailable') {
+        $response += ['reason' => 'explain_unavailable'];
+    }
+    echo html_writer::start_div('card card-body p-3 p-md-4 mb-4');
+    echo answer_output::render($cmid, $response);
+    if ($generatedpilot && $response['status'] !== 'protected' && generated_explain::has_pending($cmid)) {
+        echo html_writer::start_tag('form', [
+            'method' => 'post', 'action' => $PAGE->url->out_omit_querystring(false),
+            'data-region' => 'assistant-pending',
+        ]);
+        foreach (['id' => $cmid, 'sesskey' => sesskey(), 'assistantaction' => 'poll'] as $name => $value) {
+            echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => $name, 'value' => $value]);
+        }
+        echo html_writer::tag('button', s(get_string('checkanswer', 'mod_rayeshassistant')), [
+            'type' => 'submit', 'class' => 'btn btn-outline-primary',
+        ]);
+        echo html_writer::end_tag('form');
+    }
+    echo html_writer::end_div();
 }
 $history = conversation_history::read($cmid);
 if ($history) {

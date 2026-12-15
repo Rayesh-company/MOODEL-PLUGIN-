@@ -32,6 +32,30 @@ final class processing_client {
     }
 
     /**
+     * Send verified evidence to the answer operation using the bound installation.
+     *
+     * @param array $payload approved request data
+     * @param string|null $origin bound processing installation
+     * @return array provisional processing result
+     */
+    public static function assistant_answer(array $payload, ?string $origin = null): array {
+        return self::request('POST', '/v1/assistant/answer', $payload, origin: $origin ?? self::installation_id());
+    }
+
+    /** Start a short-lived request using the private learner-session owner token. */
+    public static function assistant_submit(array $payload, string $origin, string $owner): array {
+        return self::request('POST', '/v1/assistant/answer-requests', $payload, origin: $origin, assistantowner: $owner);
+    }
+
+    /** Collect the result for one previously accepted learner request. */
+    public static function assistant_poll(string $id, string $origin, string $owner): array {
+        if (!self::is_installation_id($id)) {
+            throw new moodle_exception('processinginvalid', 'local_rayeshcore');
+        }
+        return self::request('POST', '/v1/assistant/answer-requests/' . $id . '/poll', origin: $origin, assistantowner: $owner);
+    }
+
+    /**
      * Fetch redacted installation operations, optionally scoped to a native course.
      *
      * @param int $courseid optional course filter
@@ -170,6 +194,7 @@ final class processing_client {
         ?string $key = null,
         ?string $origin = null,
         ?array $upload = null,
+        ?string $assistantowner = null,
     ): array {
         $endpoint = trim((string) get_config('local_rayeshcore', 'processing_endpoint'));
         $token = trim((string) get_config('local_rayeshcore', 'processing_secret'));
@@ -191,6 +216,14 @@ final class processing_client {
             }
             $headers['X-Rayesh-Installation-Id'] = $origin;
         }
+        if ($assistantowner !== null) {
+            if (!preg_match('/\A[0-9a-f]{32}\z/', $assistantowner)) {
+                throw new moodle_exception('processinginvalid', 'local_rayeshcore');
+            }
+            $headers['X-Rayesh-Assistant-Owner'] = $assistantowner;
+        }
+        $assistant = str_starts_with($path, '/v1/assistant/');
+        $successcodes = $assistant ? [200, 202] : [200, 201];
         $options = [
             'verify' => true,
             'allow_redirects' => false,
@@ -227,7 +260,7 @@ final class processing_client {
             try {
                 $body = '';
                 $deadline = hrtime(true) + 10_000_000_000;
-                while ((in_array($status, [200, 201], true) || ($origin !== null && $status === 409)) && !$stream->eof()) {
+                while ((in_array($status, $successcodes, true) || ($origin !== null && $status === 409)) && !$stream->eof()) {
                     if (hrtime(true) > $deadline) {
                         throw new \RuntimeException();
                     }
@@ -264,6 +297,9 @@ final class processing_client {
         }
         $job = json_decode($body, true);
         if (str_starts_with($path, '/v1/knowledge/') && in_array($status, [200, 201], true) && is_array($job)) {
+            return $job;
+        }
+        if ($assistant && in_array($status, $successcodes, true) && is_array($job)) {
             return $job;
         }
         if ($path === '/v1/identity' && $status === 200 && is_array($job)

@@ -9,7 +9,7 @@ use moodle_exception;
 use moodle_url;
 use stdClass;
 
-/** Publishes a reviewed transcript and captions as one native Moodle File activity. */
+/** Publishes a reviewed transcript as a native Moodle File activity. */
 final class transcript_publication {
     /** Retire an unchanged hidden File under the shared Artifact lock during a privacy request. */
     public static function retire_for_privacy(int $courseid, stdClass $receipt): string {
@@ -80,7 +80,7 @@ final class transcript_publication {
         require_once($CFG->dirroot . '/course/modlib.php');
         require_once($CFG->libdir . '/resourcelib.php');
         self::require_release($courseid);
-        if (!in_array($format, ['plain', 'timestamped'], true)) {
+        if (!in_array($format, ['plain', 'text', 'timestamped'], true)) {
             throw new moodle_exception('releasedestination', 'local_rayeshcore');
         }
         $revision = artifact_registry::get_revision($courseid, $revisionid);
@@ -96,12 +96,14 @@ final class transcript_publication {
                 self::require_release($courseid);
                 $release = release_authorization::approved_transcript($courseid, $revisionid);
                 $destination = self::destination($courseid, $title, $sectionid, $groupid);
-                if ($format === 'plain') {
+                if ($format !== 'timestamped') {
                     $destination['format'] = $format;
                 }
                 $key = self::authorization_key($release, $destination);
                 $receipt = $DB->get_record('local_rayeshcore_publications', ['receiptkey' => $key]);
-                $files = transcript_files::render($release['draft'], $format);
+                $rendered = transcript_files::render($release['draft'], $format);
+                $textfiles = [transcript_files::TEXT => $rendered[transcript_files::TEXT]];
+                $files = $format === 'text' ? $textfiles : $rendered;
                 if (!$receipt && !empty($release['draft']['localmedia']) && $DB->record_exists_sql(
                     "SELECT 1 FROM {local_rayeshcore_publications} p
                        JOIN {local_rayeshcore_artifact_revs} r ON r.id = p.revisionid
@@ -113,6 +115,19 @@ final class transcript_publication {
                 }
                 if (!$receipt) {
                     $receipt = self::stage($courseid, $release, $destination, $files, $key);
+                } else {
+                    // Retry existing releases with the exact file set recorded at staging.
+                    $intro = $DB->get_field('resource', 'intro', ['id' => $receipt->nativeinstanceid, 'course' => $courseid]);
+                    if (is_string($intro) && $receipt->nativehash
+                            && !hash_equals($receipt->nativehash, self::snapshot($intro, $files))) {
+                        // Accept an existing receipt only if it matches one of the approved file layouts.
+                        foreach ([$textfiles, $rendered] as $priorfiles) {
+                            if (hash_equals($receipt->nativehash, self::snapshot($intro, $priorfiles))) {
+                                $files = $priorfiles;
+                                break;
+                            }
+                        }
+                    }
                 }
                 if ((int) $receipt->revisionid !== $revisionid || $receipt->component !== 'mod_resource'
                         || (int) $receipt->approvalid !== (int) $release['approval']->id) {
@@ -182,7 +197,7 @@ final class transcript_publication {
         return hash('sha256', "transcript:$approvalid:$settingshash");
     }
 
-    /** Create the File and both content files while Moodle withholds the activity. */
+    /** Create the native File with the reviewed text while Moodle withholds the activity. */
     private static function stage(int $courseid, array $release, array $destination, array $files, string $key): stdClass {
         global $DB;
 
@@ -211,7 +226,7 @@ final class transcript_publication {
             $receipt = (object) [
                 'revisionid' => $release['revision']->id, 'approvalid' => $release['approval']->id, 'receiptkey' => $key,
                 'component' => 'mod_resource', 'nativecmid' => $module->coursemodule, 'nativeinstanceid' => $module->instance,
-                'nativehash' => self::snapshot($intro, $files), 'status' => 'publishing_hidden',
+                'nativehash' => self::snapshot('', $files), 'status' => 'publishing_hidden',
                 'timecreated' => time(), 'timemodified' => time(),
             ];
             self::verify_resource($courseid, $receipt, $destination, $files, false);
@@ -223,7 +238,7 @@ final class transcript_publication {
         }
     }
 
-    /** Verify native activity settings, primary file and caption bytes. */
+    /** Verify native activity settings and the expected file set. */
     private static function verify_resource(int $courseid, stdClass $receipt, array $destination, array $files, bool $visible): void {
         global $DB;
 
@@ -249,14 +264,14 @@ final class transcript_publication {
         }
     }
 
-    /** Verify the presentation that exposes both files through the native File page. */
+    /** Verify the native File presentation settings. */
     private static function matches_resource_presentation(stdClass $resource): bool {
         return (int) $resource->display === RESOURCELIB_DISPLAY_EMBED && (int) $resource->introformat === (int) FORMAT_HTML
             && (int) $resource->revision === 1 && (int) $resource->filterfiles === 0
             && $resource->displayoptions === serialize(['printintro' => 1]);
     }
 
-    /** Verify the two local files retain their readable formats and primary-file order. */
+    /** Check the format of the transcript and any legacy captions file. */
     private static function matches_file_presentation(\stored_file $file): bool {
         if ($file->is_external_file() || $file->get_filepath() !== '/') {
             return false;
@@ -279,7 +294,7 @@ final class transcript_publication {
     }
 
     /**
-     * Verify the published native presentation and both files before serving dependent evidence.
+     * Verify the published native presentation and exact file set before serving dependent evidence.
      * Callers separately authorize their course, actor and publication audience.
      */
     public static function matches_published_files(\cm_info $cm, string $nativehash, string|array $expectedtext): bool {
@@ -295,16 +310,29 @@ final class transcript_publication {
             && hash_equals($nativehash, self::snapshot($resource->intro, $files));
     }
 
-    /** Return a portable fingerprint of the two immutable native files. */
-    public static function portable_fingerprint(int $contextid, ?string $intro = null, ?string $nativehash = null): ?string {
+    /** Return a portable fingerprint of the native text file, including captions for legacy releases. */
+    public static function portable_fingerprint(int $contextid, string $intro = '', ?string $nativehash = null,
+            ?string $expected = null): ?string {
         $bytes = self::read_portable_files($contextid);
         if ($bytes === null || ($nativehash !== null && !hash_equals($nativehash, self::snapshot($intro, $bytes)))) {
             return null;
         }
-        return hash('sha256', hash('sha256', $bytes[transcript_files::TEXT]) . hash('sha256', $bytes[transcript_files::CAPTIONS] ?? ''));
+        $text = hash('sha256', $bytes[transcript_files::TEXT]);
+        if ($expected !== null && !isset($bytes[transcript_files::CAPTIONS])) {
+            $legacy = hash('sha256', 'transcript.txt:' . $text);
+            if (hash_equals($expected, $legacy)) {
+                return $legacy;
+            }
+        }
+        return hash('sha256', $text . hash('sha256', $bytes[transcript_files::CAPTIONS] ?? ''));
     }
 
-    /** Read one immutable transcript and caption pair from the native Moodle File area. */
+    /** Check for a verified file layout with legacy captions. */
+    public static function has_legacy_caption_pair(int $contextid): bool {
+        return isset(self::read_portable_files($contextid)[transcript_files::CAPTIONS]);
+    }
+
+    /** Read the text file and any legacy captions from the native Moodle File area. */
     private static function read_portable_files(int $contextid): ?array {
         $files = get_file_storage()->get_area_files($contextid, 'mod_resource', 'content', 0, 'sortorder DESC', false);
         $bytes = [];
@@ -317,7 +345,7 @@ final class transcript_publication {
         return isset($bytes[transcript_files::TEXT]) ? $bytes : null;
     }
 
-    /** @return string Stable fingerprint of the two approved files and their native caption link. */
+    /** @return string Stable fingerprint of the exact approved content and native introduction. */
     private static function snapshot(string $intro, array $files): string {
         ksort($files);
         return hash('sha256', json_encode([$intro, $files], JSON_THROW_ON_ERROR));

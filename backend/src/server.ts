@@ -5,6 +5,7 @@ import { createProcessingServer } from './api.ts';
 import { initialize, ProcessingJobs } from './jobs.ts';
 import type { Workload } from './jobs.ts';
 import { loadMediaFixture } from './media-worker.ts';
+import { assistantPilotFromEnv } from './assistant-provider.ts';
 
 async function main(): Promise<void> {
     const database = process.env.RAYESH_DATABASE_URL;
@@ -21,6 +22,12 @@ async function main(): Promise<void> {
     const installations: unknown = JSON.parse(credentials);
     if (typeof installations !== 'object' || installations === null || Array.isArray(installations)) {
         throw new Error('Invalid installation credentials');
+    }
+    const assistant = assistantPilotFromEnv(process.env, {
+        observe: (event) => console.info(JSON.stringify({ kind: 'assistant_provider_call', ...event })),
+    });
+    if (assistant && !Object.hasOwn(installations, assistant.installation)) {
+        throw new Error('The synthetic Generated Explain installation is not configured in the processing API.');
     }
     const tls = certFile && keyFile ? { cert: await readFile(certFile), key: await readFile(keyFile) } : undefined;
     const mediaEnabled = process.env.RAYESH_ENABLE_SYNTHETIC_MEDIA_WORKER === '1';
@@ -43,7 +50,9 @@ async function main(): Promise<void> {
         }
         const jobs = new ProcessingJobs(pool, policy === undefined ? undefined : JSON.parse(policy));
         await jobs.pruneErasureMetadata();
-        const server = createProcessingServer(jobs, installations as Record<string, string>, { tls, workloads, mediaRecordings });
+        const server = createProcessingServer(jobs, installations as Record<string, string>, {
+            tls, workloads, mediaRecordings, assistantProvider: assistant?.provider, assistantInstallation: assistant?.installation,
+        });
         server.listen(port, host);
         await once(server, 'listening');
         console.info('Processing API is listening.');

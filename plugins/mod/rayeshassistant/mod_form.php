@@ -52,6 +52,7 @@ final class mod_rayeshassistant_mod_form extends moodleform_mod {
             $modes[$mode] = get_string('mode_' . $mode, 'mod_rayeshassistant');
         }
         $form->addElement('select', 'mode', get_string('mode', 'mod_rayeshassistant'), $modes);
+        $form->addHelpButton('mode', 'mode', 'mod_rayeshassistant');
         $form->setDefault('mode', 'explain');
         if ($this->context instanceof context_module) {
             $cm = get_coursemodule_from_id('rayeshassistant', $this->context->instanceid, $courseid);

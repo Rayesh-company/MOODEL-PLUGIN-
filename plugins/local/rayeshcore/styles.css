@@ -27,3 +27,12 @@
     aspect-ratio: 16 / 9;
     background: #111;
 }
+
+.rayesh-quiz-review {
+    max-inline-size: 56rem;
+    overflow-wrap: anywhere;
+}
+
+.rayesh-quiz-review summary {
+    cursor: pointer;
+}

@@ -67,6 +67,95 @@ async function installationIdentity(url: string, token: string): Promise<string>
     return identity.installationId;
 }
 
+test('requires a bound installation identity before dispatching an assistant request', async (t) => {
+    const { start } = await fixture(t);
+    let generations = 0;
+    const candidate = {
+        schemaVersion: 1, language: 'fa', decision: 'answer',
+        directAnswer: { text: 'شتاب صفر است.', evidenceIds: ['E1'] },
+        explanation: [{ text: 'بردار سرعت ثابت است.', evidenceIds: ['E1'] }],
+        example: null, clarifyingQuestion: null, limitations: [],
+    };
+    const api = await start({
+        assistantInstallation: 'alpha',
+        assistantProvider: {
+            generate: async () => { generations++; return candidate; },
+            verify: async (blocks) => blocks.map(({ blockId }) => ({ blockId, verdict: 'supported' })),
+        },
+    });
+    t.after(api.stop);
+    const disabled = await start();
+    t.after(disabled.stop);
+    const origin = await installationIdentity(api.url, tokenA);
+    const otherOrigin = await installationIdentity(api.url, tokenB);
+    const submit = (url: string, headers: Record<string, string>) => fetch(url.replace('/jobs', '/assistant/answer'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify({
+            requestId: 'demo-request', question: 'شتاب چقدر است؟', language: 'fa', policy: 'explain',
+            evidence: [{ id: 'E1', text: 'وقتی بردار سرعت ثابت باشد شتاب صفر است.' }], deadlineMs: Date.now() + 5000,
+        }),
+    });
+    const originHeader = { 'X-Rayesh-Installation-Id': origin };
+    assert.equal((await submit(api.url, originHeader)).status, 401);
+    assert.equal((await submit(api.url, { Authorization: `Bearer ${tokenA}` })).status, 400);
+    assert.equal((await submit(api.url, { Authorization: `Bearer ${tokenB}`, ...originHeader })).status, 409);
+    const other = await submit(api.url, { Authorization: `Bearer ${tokenB}`, 'X-Rayesh-Installation-Id': otherOrigin });
+    assert.deepEqual(await other.json(), { status: 'unavailable' });
+    assert.equal(generations, 0);
+
+    const headers = { Authorization: `Bearer ${tokenA}`, ...originHeader };
+    const unavailable = await submit(disabled.url, headers);
+    assert.equal(unavailable.status, 200);
+    assert.deepEqual(await unavailable.json(), { status: 'unavailable' });
+    const response = await submit(api.url, headers);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await response.json(), { status: 'candidate', candidate });
+    assert.equal(generations, 1);
+});
+
+test('submits asynchronous assistance and scopes each poll to the submitting owner', async (t) => {
+    const { start } = await fixture(t);
+    let finish!: (candidate: unknown) => void;
+    const completion = new Promise((resolve) => { finish = resolve; });
+    const candidate = {
+        schemaVersion: 1, language: 'fa', decision: 'answer',
+        directAnswer: { text: 'شتاب صفر است.', evidenceIds: ['E1'] },
+        explanation: [{ text: 'طبق متن شتاب صفر است.', evidenceIds: ['E1'] }],
+        example: null, clarifyingQuestion: null, limitations: [],
+    };
+    const api = await start({
+        assistantInstallation: 'alpha',
+        assistantProvider: {
+            generate: async () => completion,
+            verify: async (blocks) => blocks.map(({ blockId }) => ({ blockId, verdict: 'supported' })),
+        },
+    });
+    t.after(api.stop);
+    const origin = await installationIdentity(api.url, tokenA);
+    const endpoint = api.url.replace('/jobs', '/assistant/answer-requests');
+    const owner = '1'.repeat(32);
+    const headers = { Authorization: `Bearer ${tokenA}`, 'Content-Type': 'application/json',
+        'X-Rayesh-Installation-Id': origin, 'X-Rayesh-Assistant-Owner': owner };
+    const submitted = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({
+        requestId: 'queue-fixture', question: 'شتاب چقدر است؟', language: 'fa', policy: 'explain',
+        evidence: [{ id: 'E1', text: 'شتاب صفر است.' }], deadlineMs: Date.now() + 5000,
+    }) });
+    assert.equal(submitted.status, 202);
+    const receipt = await submitted.json();
+    assert.equal(receipt.status, 'pending');
+    assert.match(receipt.id, /^[a-f0-9-]{36}$/);
+    assert.deepEqual(Object.keys(receipt).sort(), ['id', 'status']);
+    const poll = (pollOwner: string) => fetch(endpoint + '/' + receipt.id + '/poll', {
+        method: 'POST', headers: { ...headers, 'X-Rayesh-Assistant-Owner': pollOwner },
+    });
+    assert.deepEqual(await (await poll('2'.repeat(32))).json(), { status: 'unavailable' });
+    assert.deepEqual(await (await poll(owner)).json(), receipt);
+    finish(candidate);
+    assert.deepEqual(await (await poll(owner)).json(), { status: 'candidate', candidate });
+    assert.deepEqual(await (await poll(owner)).json(), { status: 'unavailable' });
+});
+
 /** Makes one valid local mono PCM test recording without an encoder dependency. */
 function fixtureWav(seconds: number): Buffer {
     const body = Buffer.alloc(44 + 32_000 * seconds);

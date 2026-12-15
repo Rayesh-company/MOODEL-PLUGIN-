@@ -39,7 +39,7 @@ final class restore_links {
         if (!$restored) {
             return null;
         }
-        $fingerprint = transcript_publication::portable_fingerprint($context->id);
+        $fingerprint = transcript_publication::portable_fingerprint($context->id, expected: $restored->fingerprint);
         return ['fingerprint' => $fingerprint === $restored->fingerprint ? ($fingerprint ?? '') : ''];
     }
 
@@ -106,13 +106,15 @@ final class restore_links {
         self::hide_restored_file($courseid, $cmid);
         $context = context_module::instance($cmid);
         $resource = $DB->get_record('resource', ['id' => $cm->instance, 'course' => $courseid], 'revision', MUST_EXIST);
-        $fingerprint = transcript_publication::portable_fingerprint($context->id);
+        $fingerprint = transcript_publication::portable_fingerprint($context->id, expected: $expected);
         $verified = $fingerprint !== null && $expected !== null && hash_equals($expected, $fingerprint);
         $key = hash('sha256', "$restoreid:$courseid:transcript:$cmid");
         $transaction = $DB->start_delegated_transaction();
         // Discard the original context URL even when the file fingerprint does not match.
+        $intro = $verified && transcript_publication::has_legacy_caption_pair($context->id)
+            ? transcript_publication::caption_intro($context->id, $resource->revision) : '';
         $DB->update_record('resource', (object) [
-            'id' => $cm->instance, 'intro' => $verified ? transcript_publication::caption_intro($context->id, $resource->revision) : '',
+            'id' => $cm->instance, 'intro' => $intro,
             'introformat' => FORMAT_HTML,
         ]);
         if (!$DB->record_exists(self::TABLE, ['linkkey' => $key])) {

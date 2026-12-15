@@ -86,6 +86,7 @@ if ($sections) {
     echo html_writer::label(get_string('transcriptformat', 'local_rayeshcore'), 'transcript-format');
     echo html_writer::select([
         'plain' => get_string('transcriptformatplain', 'local_rayeshcore'),
+        'text' => get_string('transcriptformattext', 'local_rayeshcore'),
         'timestamped' => get_string('transcriptformattimestamped', 'local_rayeshcore'),
     ], 'format', $format, false, ['id' => 'transcript-format', 'class' => 'form-select mb-3']);
     echo html_writer::tag('button', s($heading), ['type' => 'submit', 'class' => 'btn btn-primary']);

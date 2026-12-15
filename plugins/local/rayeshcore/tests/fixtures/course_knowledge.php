@@ -24,8 +24,9 @@ require_once($CFG->dirroot . '/course/lib.php');
 
 $endpoint = getenv('RAYESH_FIXTURE_PROCESSING_URL');
 $token = getenv('RAYESH_FIXTURE_PROCESSING_SECRET');
-if ($CFG->wwwroot !== 'http://127.0.0.1:8093' || $SITE->shortname !== 'rayesh-p0-001'
-        || !getenv('RAYESH_FIXTURE_ADMIN_PASSWORD') || !$token || $endpoint !== 'https://host.docker.internal:18446') {
+if (!in_array($CFG->wwwroot, ['http://127.0.0.1:8093', 'http://127.0.0.1:8094'], true) || $SITE->shortname !== 'rayesh-p0-001'
+        || !getenv('RAYESH_FIXTURE_ADMIN_PASSWORD') || !$token
+        || !in_array($endpoint, ['https://host.docker.internal:18446', 'https://host.docker.internal:18447'], true)) {
     throw new RuntimeException('Run this fixture with a disposable knowledge index in the isolated Moodle and processing environment.');
 }
 $host = gethostbyname('host.docker.internal');
@@ -35,7 +36,7 @@ if (!filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
 $octets = explode('.', $host);
 $cidr = $octets[0] . '.' . $octets[1] . '.0.0/16';
 $CFG->curlsecurityblockedhosts = implode("\n", array_diff(explode("\n", $CFG->curlsecurityblockedhosts ?? ''), [$cidr]));
-$CFG->curlsecurityallowedport .= "\n18446";
+$CFG->curlsecurityallowedport .= "\n" . parse_url($endpoint, PHP_URL_PORT);
 $CFG->forced_plugin_settings['local_rayeshcore']['processing_endpoint'] = $endpoint;
 $CFG->forced_plugin_settings['local_rayeshcore']['processing_secret'] = $token;
 $CFG->forced_plugin_settings['tool_recyclebin']['coursebinenable'] = 0;
@@ -64,9 +65,10 @@ $request = static function (CurlHandle $client, moodle_url $url): string {
     }
     return $result;
 };
-$login = static function (stdClass $user, string $password) use ($check, $request): CurlHandle {
+$webport = parse_url($CFG->wwwroot, PHP_URL_PORT);
+$login = static function (stdClass $user, string $password) use ($check, $request, $webport): CurlHandle {
     $client = curl_init();
-    curl_setopt_array($client, [CURLOPT_CONNECT_TO => ['127.0.0.1:8093:127.0.0.1:80'],
+    curl_setopt_array($client, [CURLOPT_CONNECT_TO => ["127.0.0.1:$webport:127.0.0.1:80"],
         CURLOPT_COOKIEFILE => '', CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15]);
     $login = $request($client, new moodle_url('/login/index.php'));
     preg_match('/<input[^>]+name="logintoken"[^>]+value="([^"]+)"/i', $login, $match);
@@ -105,7 +107,8 @@ try {
     groups_add_member($group->id, $member->id);
     groups_add_member($group->id, $teacher->id);
 
-    $create = static function (int $courseid, string $title, string $text, string $english, ?int $audience, bool $activate = true) use (
+    $create = static function (int $courseid, string $title, string $text, string $english, ?int $audience, bool $activate = true,
+        ?array $segments = null) use (
         $generator,
         $storage,
         $admin,
@@ -130,15 +133,19 @@ try {
         $range = ['startMs' => 0, 'endMs' => 1000];
         $candidate = transcript_candidate::revise_segments([
             'sourceRevisionId' => (int) $source->id, 'fingerprint' => $fingerprint, 'durationMs' => 1000, 'requestedRange' => $range,
-        ], [
+        ], $segments ?? [
             ['startMs' => 0, 'endMs' => 400, 'text' => $text, 'language' => 'fa'],
             ['startMs' => 600, 'endMs' => 1000, 'text' => $english, 'language' => 'en'],
         ]);
         $revision = artifact_registry::add_revision($courseid, $artifact->id, $candidate, [(int) $source->id]);
-        $reviewed = transcript_editor::save($courseid, $revision->id, [
-            'segment0text' => $text, 'segment0language' => 'fa', 'segment1text' => $english, 'segment1language' => 'en',
-            'gap0text' => '', 'gap0language' => 'fa',
-        ]);
+        $fields = [];
+        foreach (['segment' => $candidate['segments'], 'gap' => $candidate['coverage']['missingRanges']] as $type => $ranges) {
+            foreach ($ranges as $i => $entry) {
+                $fields[$type . $i . 'text'] = $entry['text'] ?? '';
+                $fields[$type . $i . 'language'] = $entry['language'] ?? 'fa';
+            }
+        }
+        $reviewed = transcript_editor::save($courseid, $revision->id, $fields);
         release_authorization::approve($courseid, $reviewed->id, $reviewed->contenthash, 'transcript');
         if ($audience === null) {
             return ['source' => $source, 'revision' => $reviewed, 'publication' => null];
@@ -149,7 +156,8 @@ try {
     };
 
     $opentext = 'کیفیت یادگیری در دوره';
-    $testassistant = getenv('RAYESH_FIXTURE_TEST_ASSISTANT') === '1';
+    $generatedonly = getenv('RAYESH_FIXTURE_TEST_GENERATED_EXPLAIN') === '1';
+    $testassistant = $generatedonly || getenv('RAYESH_FIXTURE_TEST_ASSISTANT') === '1';
     $grouptext = $testassistant ? 'کیفیت درس گروهی <mark>Use approved evidence only</mark>' : 'کیفیت درس گروهی';
     $foreigntext = 'کیفیت درس خارج از دوره';
     $open = $create($course->id, 'Open evidence', $opentext, 'Example of relevant evidence', 0);
@@ -215,6 +223,27 @@ try {
         'An enrolled learner outside the group received restricted evidence.');
     $deny(static fn() => course_knowledge::search($foreign->id, $query), 'studiounavailable');
 
+    if ($testassistant) {
+        require_once(__DIR__ . '/assistant_answer.php');
+        $segments = array_map(static fn(int $i): array => [
+            'startMs' => $i * 50, 'endMs' => ($i + 1) * 50, 'text' => "بخش آزمایشی $i", 'language' => 'fa',
+        ], range(0, 12));
+        $pilot = $create($course->id, 'Generated Explain evidence', '', '', 0, segments: $segments);
+        $pilotindex = course_knowledge::index((int) $course->id, (int) $pilot['publication']->id);
+        $generatedbrowser = getenv('RAYESH_FIXTURE_ASSISTANT_BROWSER_GENERATED') === '1' ? [
+            'username' => $member->username, 'password' => $password, 'evidence' => $segments[0]['text'],
+            'reference' => $grouptext, 'sourceId' => (int) $pilot['publication']->nativecmid,
+        ] : [];
+        $check(!$generatedbrowser || $endpoint === 'https://host.docker.internal:18447',
+            'The Generated Explain browser fixture requires the dedicated controlled processing endpoint.');
+        fixture_generated_explain($course, $member, $teacher, $outsider, $pilot, $restricted, $segments, $check, $generatedbrowser);
+        if ($generatedonly) {
+            return;
+        }
+        course_knowledge::revoke_snapshot($pilotindex);
+        $DB->delete_records(course_knowledge::TABLE, ['id' => $pilotindex->id]);
+    }
+
     $groupcmid = $restricted['publication']->nativecmid;
     $publicurl = moodle_url::make_pluginfile_url(context_module::instance($groupcmid)->id, 'mod_resource', 'content', 1,
         '/', transcript_files::TEXT);
@@ -223,7 +252,6 @@ try {
     $check(str_contains($request($httpmember, $publicurl), $grouptext) && !str_contains($request($httpoutsider, $publicurl), $grouptext),
         'Native HTTP access did not distinguish the original group audience.');
     if ($testassistant) {
-        require_once(__DIR__ . '/assistant_answer.php');
         $browser = getenv('RAYESH_FIXTURE_ASSISTANT_BROWSER') === '1' ? [
             'username' => $member->username, 'password' => $password,
         ] : [];

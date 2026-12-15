@@ -19,7 +19,7 @@ require_once($CFG->dirroot . '/course/modlib.php');
 require_once($CFG->dirroot . '/mod/quiz/locallib.php');
 require_once($CFG->libdir . '/questionlib.php');
 
-if ($CFG->wwwroot !== 'http://127.0.0.1:8093' || $SITE->shortname !== 'rayesh-p0-001'
+if (!in_array($CFG->wwwroot, ['http://127.0.0.1:8093', 'http://127.0.0.1:8094'], true) || $SITE->shortname !== 'rayesh-p0-001'
         || !getenv('RAYESH_FIXTURE_ADMIN_PASSWORD')) {
     throw new RuntimeException('Run this fixture only in the isolated Moodle environment.');
 }
@@ -74,11 +74,13 @@ try {
     $makequiz(['grade' => 0, 'timeopen' => $now - 100, 'timeclose' => $now + 1800]);
     $check($student, $course, false, 'Zero-grade practice unexpectedly blocked learning.');
     \core\session\manager::set_user($teacher);
-    $assistant = add_moduleinfo((object) [
+    $assistantinfo = [
         'course' => $course->id, 'section' => 1, 'modulename' => 'rayeshassistant',
         'module' => $DB->get_field('modules', 'id', ['name' => 'rayeshassistant'], MUST_EXIST),
         'name' => 'Protected assessment fixture assistant', 'visible' => 1, 'visibleoncoursepage' => 1,
-    ], $course);
+    ];
+    $assistant = add_moduleinfo((object) $assistantinfo, $course);
+    $hints = add_moduleinfo((object) (['mode' => 'hints', 'name' => 'Protected assessment Hints first'] + $assistantinfo), $course);
     $cmid = (int) $assistant->coursemodule;
     $quiz = $makequiz(['name' => 'Accommodation and grace fixture', 'grade' => 10, 'attempts' => 1,
         'availability' => $availability, 'timeopen' => $now + 600, 'timeclose' => $now + 1200,
@@ -102,6 +104,9 @@ try {
             'status' => 'grounded', 'mode' => 'explain', 'citations' => [['text' => 'Fixture citation']],
         ]) !== $protected) {
         throw new RuntimeException('The answer path or buffered release bypassed a newly protected native assessment.');
+    }
+    if (answer::ask($hints->coursemodule, 'Help me learn about circles.') !== answer::outcome('protected', 'hints')) {
+        throw new RuntimeException('Hints first bypassed native graded assessment protection.');
     }
     $check($outside, $course, false, 'A group-restricted quiz blocked a learner outside its audience.');
     $check($student, $othercourse, false, 'Assessment protection leaked across courses.');
