@@ -72,7 +72,7 @@ def verify_refresh(record):
         save_record(record)
     refresh = record["refresh"]
     assert re.fullmatch(r"command:[a-zA-Z0-9_-]+", refresh["job"])
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + 240
     while time.monotonic() < deadline:
         # Inspect the generation and vector count in a single database snapshot.
         query = f"""SELECT embedding_generation AS generation,

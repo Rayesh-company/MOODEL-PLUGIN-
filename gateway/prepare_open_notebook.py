@@ -46,6 +46,9 @@ def install_overlay(root: Path) -> None:
     (root / "open_notebook/database/moodle_source_embedding.py").write_bytes(
         (OVERLAY / "moodle_source_embedding.py").read_bytes()
     )
+    (root / "moodle_worker.py").write_bytes((OVERLAY / "moodle_worker.py").read_bytes())
+    replace(root, "supervisord.conf", "surreal-commands-worker --import-modules commands",
+            "python moodle_worker.py --import-modules commands")
     embedding = "commands/embedding_commands.py"
     replace(root, embedding, "from open_notebook.database.repository import ensure_record_id, repo_insert, repo_query",
             "from open_notebook.database.moodle_source_embedding import replace_source_embeddings\n"

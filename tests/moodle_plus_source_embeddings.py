@@ -1,6 +1,8 @@
 """Verify the source embedding command against a real SurrealDB transaction."""
 import asyncio
 import os
+import sqlite3
+from tempfile import TemporaryDirectory
 import sys
 import unittest
 from contextlib import asynccontextmanager
@@ -11,6 +13,7 @@ export = Path(sys.argv.pop(1)).resolve()
 os.chdir(export)
 sys.path.insert(0, str(export))
 
+import moodle_worker as recovery
 from surrealdb import AsyncSurreal
 
 from commands import embedding_commands as worker
@@ -53,6 +56,89 @@ class SourceEmbeddingTests(unittest.IsolatedAsyncioTestCase):
 
     async def check_stage_empty(self):
         self.assertEqual(await self.db.query("SELECT id FROM moodle_embedding_stage"), [])
+
+    async def create_job(self):
+        await self.db.query("""CREATE command:refresh SET app = 'open_notebook',
+            name = 'embed_source', args = {source_id: 'source:lesson'}, status = 'new'""")
+        return ("command:refresh", "open_notebook.embed_source", {"source_id": SOURCE})
+
+    async def state(self):
+        return (await self.db.query("SELECT * FROM command:refresh"))[0]
+
+    async def test_crash_before_commit_requeues_only_matching_owner(self):
+        args = await self.create_job()
+        service = recovery.EmbeddingService("first")
+        with patch.object(recovery.CommandService, "execute_command", side_effect=asyncio.CancelledError):
+            with self.assertRaises(asyncio.CancelledError):
+                await service.execute_command(*args)
+        self.assertEqual(await self.visible(), [OLD])
+        self.assertEqual(await recovery.recover("second"), [])
+        self.assertEqual((await self.state())["status"], "running")
+        await recovery.recover("first")
+        self.assertEqual((await self.state())["status"], "new")
+        with (patch.object(worker, "chunk_text", return_value=[TEXT]),
+              patch.object(worker, "generate_embeddings", return_value=[[0.0, 1.0]]) as provider):
+            await service.execute_command(*args)
+            await service.execute_command(*args)
+            provider.assert_awaited_once()
+        job = await self.state()
+        self.assertEqual(job["status"], "completed")
+        self.assertTrue(job["result"]["success"])
+        self.assertEqual(job["moodle_attempt"], 2)
+        self.assertEqual((await self.visible())[0]["content"], TEXT)
+        await self.check_stage_empty()
+
+    async def test_crash_after_commit_keeps_receipt_and_skips_provider(self):
+        args = await self.create_job()
+        service = recovery.EmbeddingService("first")
+        async def stop_after_commit(command_id, status, *rest):
+            if status == "completed":
+                raise asyncio.CancelledError
+        with (patch.object(worker, "chunk_text", return_value=[TEXT]),
+              patch.object(worker, "generate_embeddings", return_value=[[0.0, 1.0]]) as provider,
+              patch.object(service, "update_command_result", side_effect=stop_after_commit)):
+            with self.assertRaises(asyncio.CancelledError):
+                await service.execute_command(*args)
+            self.assertEqual(await recovery.recover("first"), [])
+            await service.execute_command(*args)
+            provider.assert_awaited_once()
+        job = await self.state()
+        self.assertEqual(job["status"], "completed")
+        self.assertEqual(job["result"]["chunks_created"], 1)
+        self.assertEqual((await self.visible())[0]["content"], TEXT)
+
+    async def test_stale_claim_rolls_back_whole_publish(self):
+        await self.create_job()
+        await self.db.query("UPDATE command:refresh SET status = 'running', moodle_token = 'newer'")
+        token = publish.active_claim.set((repository.ensure_record_id("command:refresh"), "old"))
+        try:
+            row = dict(OLD, content=TEXT, source=repository.ensure_record_id(SOURCE))
+            with self.assertRaisesRegex(RuntimeError, "rolled back"):
+                await publish.replace_source_embeddings(SOURCE, TEXT, [row])
+        finally:
+            publish.active_claim.reset(token)
+        self.assertEqual(await self.visible(), [OLD])
+        self.assertEqual((await self.state())["moodle_token"], "newer")
+        await self.check_stage_empty()
+
+    async def test_repeated_host_failures_are_bounded(self):
+        args = await self.create_job()
+        service = recovery.EmbeddingService("first")
+        with patch.object(recovery.CommandService, "execute_command", side_effect=asyncio.CancelledError):
+            for expected in ("new", "new", "failed"):
+                with self.assertRaises(asyncio.CancelledError):
+                    await service.execute_command(*args)
+                await recovery.recover("first")
+                self.assertEqual((await self.state())["status"], expected)
+        self.assertEqual(await self.visible(), [OLD])
+
+    def test_worker_lock_is_exclusive_and_persistent(self):
+        with TemporaryDirectory() as folder:
+            with recovery.worker_identity(folder) as owner:
+                with self.assertRaises(sqlite3.OperationalError), recovery.worker_identity(folder):
+                    self.fail("A second worker must not requeue live jobs")
+            with recovery.worker_identity(folder) as new_owner:
+                self.assertEqual(new_owner, owner)
 
     async def test_unavailable_provider_leaves_previous_vectors(self):
         with patch.object(worker, "generate_embeddings", side_effect=RuntimeError("Provider unavailable")):
