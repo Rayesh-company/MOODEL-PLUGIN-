@@ -56,6 +56,27 @@ def words(text):
 
 
 class MoodlePdfTest(unittest.TestCase):
+    def test_conflicting_decimal_map_requires_unique_position_and_source(self):
+        def set_font(layer, index, buf, size, flags):
+            buf.value = b"Subset" if index < 5 else b"Other"
+
+        def origin(layer, index, x, y):
+            x.value = index + .001
+            y.value = 12.0
+            return True
+
+        positions = {("Subset", 0, 12): {("8", "0")},
+                     ("Subset", 1, 12): {("8", "5")},
+                     ("Subset", 2, 12): {("8", "5"), ("8", "0")},
+                     ("Subset", 3, 12): {("1", "3")}}
+        with patch.object(worker.raw, "FPDFText_GetFontInfo", side_effect=set_font), \
+             patch.object(worker.raw, "FPDFText_GetCharOrigin", side_effect=origin):
+            repair = worker.repair_decimal_digits
+            self.assertEqual(repair(Mock(), "88888\r\n8", "88888\n8", {"Subset"}, positions),
+                             ("05\ufffd\ufffd\ufffd\r\n8", "05\ufffd\ufffd\ufffd\n8"))
+            with self.assertRaises(ValueError):
+                repair(Mock(), "888", "88", {"Subset"}, positions)
+
     def test_damaged_line_is_a_gap_without_losing_surrounding_text(self):
         page = Mock()
         with patch.object(worker, "native_text", return_value=("پیش\n3\ufffd8\nبعد", {})):
