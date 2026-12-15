@@ -15,6 +15,11 @@ import numpy as np
 import pypdfium2 as pdfium
 from PIL import Image, ImageOps
 
+if __package__:
+    from .moodle_pdf_diagrams import directed_links
+else:
+    from moodle_pdf_diagrams import directed_links
+
 MAX_SIDE = 3600
 MAX_INPUT_BYTES = 100 * 1024 * 1024
 MAX_PDF_PAGES = 500
@@ -451,6 +456,10 @@ def scan(pdf, pages, command, language, timeout, toc_pages=(), digit_font=None, 
             try:
                 with closing(doc[number - 1]) as page, render(page) as image:
                     entry["vector_arrow_candidates"] = vector_arrows(page)
+                    try:
+                        entry["directed_link_candidates"] = directed_links(page)
+                    except (pdfium.PdfiumError, ValueError, OverflowError):
+                        entry["diagram_status"] = "incomplete"
                     panels = page_panels(image, any(lang in language.split("+") for lang in ("fas", "ara", "urd", "heb")))
                     for side, box in panels:
                         lines = ocr_panel(image, box, command, language, timeout)

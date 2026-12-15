@@ -640,6 +640,10 @@ def native_text(page, layer, encodings=None):
         units = units.replace(FRACTION_BAR, "\x01")
         bounded = bounded.replace(FRACTION_BAR, "\x01")
         units, bounded = repair_math_whitespace(layer, units, bounded, encodings)
+    if rtl_layout_only(units, bounded):
+        # Keep the original breaks, spaces and Persian non-joiners together
+        # with their PDFium offsets before line boxes and ligature repair.
+        bounded = units
     text, info = decode_units(page, layer, units, bounded)
     if encodings is not None:
         rows = []
@@ -653,6 +657,27 @@ def native_text(page, layer, encodings=None):
             if text.count(before) == 1:
                 text = text.replace(before, after, 1)
     return text, info
+
+
+def rtl_layout_only(units, bounded):
+    """True only if bounded extraction dropped separators from an RTL page."""
+    if len(units) <= len(bounded) or not re.search(r"[\u0621-\u064a\u0671-\u06d3]", units):
+        return False
+    if re.search(r"[\ud800-\udfff]", units):
+        return False
+    # Bounded extraction may replace an existing separator with CRLF.
+    # Require identical visible characters in order, and prohibit merging
+    # any pair the bounded reader separates.
+    split = re.compile(r"[ \r\n\u200c]+")
+    original = split.sub(" ", units).strip(" ")
+    visible = split.sub(" ", bounded).strip(" ")
+    j = 0
+    for char in original:
+        if j < len(visible) and char == visible[j]:
+            j += 1
+        elif char != " ":
+            return False
+    return j == len(visible)
 
 
 def decode_units(page, layer, units, bounded):

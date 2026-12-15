@@ -1,0 +1,60 @@
+"""Read pages 401–420 early, then compare to the full 500-page extraction."""
+import asyncio
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+
+source = Path(sys.argv[2]).resolve()
+build = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(build))
+os.chdir(build)
+from open_notebook.utils import moodle_pdf as pdf
+
+with source.open("rb") as stream:
+    digest = hashlib.file_digest(stream, "sha256").digest()
+assert digest.hex() == "79a807927c60143bd4edf43272d7b0efc74f98e0c6204c54b05dc7f29bf8286d"
+
+
+async def benchmark(folder):
+    pdf.PAGE_CACHE = folder / "pages.sqlite"
+    start = time.monotonic()
+    early = []
+    for first, last in ((401, 416), (417, 420)):
+        result = await pdf._extract(None, (first, last), path=source)
+        assert result["pageCount"] == 500 and not result.get("issue")
+        early.extend(result["pages"])
+    assert [page["number"] for page in early] == list(range(401, 421))
+    early_seconds = time.monotonic() - start
+    for attempt in range(1, 4):
+        result = await pdf.extract_verified_file(source, digest)
+        assert result["pageCount"] == 500
+        pages = result["pages"]
+        if not any(p.get("reason") == "interrupted" for p in pages):
+            break
+    assert [p["number"] for p in pages] == list(range(1, 501))
+    assert pages[400:420] == early
+    assert all(p.get("reason") in (None, "ocr-required") for p in pages)
+    text = [p for p in pages if p.get("text")]
+    missing = [p["number"] for p in pages if not p.get("text")]
+    # Visually checked image-only pages. A count alone can hide a lost page.
+    assert missing == [
+        2, 60, 61, 87, 109, 110, 132, 133, 160, 161, 185, 186, 215, 216, 241, 242,
+        270, 271, 295, 296, 324, 325, 352, 353, 380, 406, 407, 436, 437, 470, 471, 500,
+    ]
+    assert all(pages[n-1].get("reason") == "ocr-required" for n in missing)
+    assert all(p.get("lineBoxes") for p in text)
+    full_seconds = time.monotonic()-start-early_seconds
+    warm_start = time.monotonic()
+    assert await pdf.extract_verified_file(source, digest) == result
+    print(json.dumps({"profile": result["profile"], "early_seconds": round(early_seconds, 3),
+                      "complete_seconds": round(full_seconds, 3), "attempts": attempt,
+                      "warm_seconds": round(time.monotonic()-warm_start, 3),
+                      "located_pages": len(text), "without_native_text": missing}))
+
+
+with tempfile.TemporaryDirectory() as work:
+    asyncio.run(benchmark(Path(work)))

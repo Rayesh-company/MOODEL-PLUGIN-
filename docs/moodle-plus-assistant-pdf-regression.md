@@ -156,3 +156,31 @@ Run `python tests/moodle_plus_pdf_passages.py <workspace> <pdf-passages-fa.json>
 | C1-b-1, 3 | 192 | No located text | 2 | 2 | 2 |
 
 The gap detector checks for ink between regularly spaced lines and tries at most three isolated rows per panel. The separate `--check-latin` option in the draft utility uses two character segmentation modes for an isolated digit in Persian prose. It preserved the original digits 7 and 2, suggesting r and Z for manual review. Its alternatives are never used as authorized evidence. Aggregate character errors fell from 54/672 to 15/672 after gap recovery, or 13/672 with both suggestions accepted. Treat these passages as regression samples. Broader independent scans, equations and directed diagram connections require separate qualification.
+
+## Version 11 and the 500-page regression
+
+The two PDFium text views disagreed about breaks, spaces and Persian non-joiners. On RTL pages the reader can preserve the original offsets when all visible characters match in order and every existing word boundary is preserved. The cache profile changes to pdfium-v11. Test a previous upload as well as a fresh document.
+
+Use PyMuPDF 1.27.2.2 with the private tarhe-kolli.pdf (SHA-256 a5379d3e057b8593de344183770b241a785b987af8568baa63f47ee46bbd3751). Create a separate excerpt in an empty directory.
+
+```python
+import pymupdf
+from pathlib import Path
+with pymupdf.open("tarhe-kolli.pdf") as doc:
+    doc.select(list(range(500)))
+    with Path("reader-500.pdf").open("xb") as out:
+        out.write(doc.tobytes(garbage=4, deflate=True, no_new_id=True))
+```
+
+Run `python tests/moodle_plus_pdf_500.py <patched-export> reader-500.pdf`. The test pins the excerpt hash, reads pages 401–420 first, checks those pages against a full extraction and repeats the read from cache. It checks the identities of all 32 image-only pages against a visual review. They include handwritten pages and must remain marked for OCR until verified.
+
+* Pages with locations rose from 417 to 468 out of 468 pages with native text. A separate comparison found no changes to digits or arithmetic operators. This measures location coverage, not transcription accuracy.
+* On the local pilot machine, the priority range took 1.28 seconds. Full extraction took another 19.58 seconds in one attempt. A cached read took 0.22 seconds.
+* On the 94-page Persian fixture, 40 fresh worker runs gave p95 first-page time of 0.313 seconds and p95 full extraction time of 0.750 seconds.
+* On the original 100-page electronics PDF, all pages had text and locations, with 83 retaining partial-content warnings. The restarted pilot returned 31 ordered citations from a v10 upload, including all 26 numbered sections. The review returned provider_quota with five excerpts. The live conversation remains an open release check.
+
+## Directed links in offline OCR drafts
+
+Run `python tests/moodle_plus_pdf_links.py "01-Introduction to SE.pdf" "02-D&A Principles.pdf" "فصل دوم (1).pdf"` with the original files. The test verifies file hashes and compares directed node pairs against manually checked regions on eight pages. All 46 links matched, and three control pages produced no links. Run `python tests/moodle_plus_pdf_arrows.py` separately to check arrowheads on the electronics book.
+
+These draft links describe geometry only. Rotated pages and unsupported shapes can produce no candidates. Check labels, direction and meaning visually before use. Neither tentative labels nor inferred connections enter assistant evidence.

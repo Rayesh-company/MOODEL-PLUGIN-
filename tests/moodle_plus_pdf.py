@@ -118,6 +118,15 @@ class MoodlePdfTest(unittest.TestCase):
         layer.get_charbox.side_effect = [(0, 0, 8, 8), (1, 0, 9, 8)]
         self.assertIsNone(glyph("3"))
 
+    def test_layout_disagreement_never_restores_missing_glyphs(self):
+        compatible = worker.rtl_layout_only
+        self.assertTrue(compatible("متن\u200c فارسی\r\nادامه", "متن\r\nفارسیادامه"))
+        self.assertTrue(compatible("این  متن", "این متن"))
+        for full, bounded in (("قیمت −۱۰", "قیمت ۱۰"), ("متن ۳۴", "متن ۳"),
+                              ("کتاب\r\nصفحه", "کتاب صفحه دیگر"), ("یکدو   سه", "یک دو سه"),
+                              ("x\r\ny", "xy"), ("متن \t فارسی", "متن فارسی")):
+            self.assertFalse(compatible(full, bounded))
+
     def test_damaged_lines_preserve_only_intact_locations(self):
         info = {"lineBoxes": [[i, i*10, 0, i*10+5, 5] for i in range(1, 8)]}
         with patch.object(worker, "native_text", return_value=("x�\n  \nfirst\n−�3\nlast\n�", info)):
