@@ -167,10 +167,10 @@ while time.monotonic() < deadline:
     if record["status"] in {"error","failed","canceled"}:
         raise SystemExit("Extraction command failed, inspect the saved task handle")
     if record["status"] == "completed" and record["text_ready_s"] is None:
-        assert evidence["profile"] in {"pdfium-v3", "pdfium-v4", "pdfium-v5", "pdfium-v6"}
+        assert evidence["profile"] in {"pdfium-v3", "pdfium-v4", "pdfium-v5", "pdfium-v6", "pdfium-v7"}
         assert evidence["pages"] == 100
         assert evidence["exact_formula"]
-        if evidence["profile"] in {"pdfium-v5", "pdfium-v6"}:
+        if evidence["profile"] in {"pdfium-v5", "pdfium-v6", "pdfium-v7"}:
             assert evidence["bias_fraction"] and evidence["negative_voltage"]
         record.update(text_ready_s=round(time.time() - record["started"], 2), **evidence)
         print(json.dumps(record), flush=True)

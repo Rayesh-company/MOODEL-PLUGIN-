@@ -248,6 +248,92 @@ def read_labels(image, panel, rows, command, timeout):
             rows[i]["lowest_word_confidence"] = group[0]["lowest_word_confidence"]
 
 
+def arrow_geometry(points):
+    """Recognize a narrow tip between symmetric shoulders on a filled contour."""
+    if len(points) < 3 or len(points) > 12:
+        return None
+    vertices = np.asarray(points, dtype=float)
+    if not np.isfinite(vertices).all():
+        return None
+    choices = []
+    for i, tip in enumerate(vertices):
+        left, right = vertices[i-1], vertices[(i+1) % len(vertices)]
+        base = (left + right) / 2
+        axis = tip - base
+        length = np.linalg.norm(axis)
+        width = np.linalg.norm(left - right)
+        if not (1 <= width <= 30 and 1.05 * width <= length <= 3.5 * width):
+            continue
+        axis /= length
+        if abs((left-right) @ axis) > .12 * width:
+            continue
+        # The remaining contour must describe a shallow notch or an aligned
+        # shaft. Reject diamonds, circles, rotated boxes and irregular paths.
+        others = [p for j, p in enumerate(vertices) if (j-i) % len(vertices) not in (0, 1, len(vertices)-1)]
+        if others:
+            delta = np.asarray(others) - base
+            lateral = delta @ np.array([-axis[1], axis[0]])
+            forward = delta @ axis
+            if (max(forward) > .22 * length or min(forward) < -12 * length
+                    or max(abs(lateral)) > .38 * width or abs(lateral.mean()) > .08 * width):
+                continue
+        choices.append((base, tip))
+    return choices[0] if len(choices) == 1 else None
+
+
+def vector_arrows(page):
+    """Draft arrowhead orientations, in normalized image coordinates, for review."""
+    import ctypes
+    from pypdfium2 import raw
+
+    if page.get_rotation():
+        return []
+    x0, y0, x1, y1 = page.get_bbox()
+
+    def coords(point):
+        return [round(float((point[0]-x0)/(x1-x0)), 6), round(float((y1-point[1])/(y1-y0)), 6)]
+
+    found = []
+    for index, obj in enumerate(page.get_objects(filter=(raw.FPDF_PAGEOBJ_PATH,), max_depth=1)):
+        if index >= 4096 or len(found) >= 128:
+            break
+        count = raw.FPDFPath_CountSegments(obj.raw)
+        if not 3 <= count <= 37:
+            continue
+        fill, stroke = ctypes.c_int(), ctypes.c_int()
+        if not raw.FPDFPath_GetDrawMode(obj.raw, fill, stroke) or not fill.value:
+            continue
+        matrix = obj.get_matrix()
+        vertices = []
+        bezier = 0
+        for j in range(count):
+            segment = raw.FPDFPath_GetPathSegment(obj.raw, j)
+            if not segment:
+                break
+            kind = raw.FPDFPathSegment_GetType(segment)
+            if kind == raw.FPDF_SEGMENT_BEZIERTO:
+                bezier = (bezier + 1) % 3
+                if bezier:
+                    continue
+            elif bezier or kind != (raw.FPDF_SEGMENT_LINETO if j else raw.FPDF_SEGMENT_MOVETO):
+                break
+            x, y = ctypes.c_float(), ctypes.c_float()
+            if not raw.FPDFPathSegment_GetPoint(segment, x, y):
+                break
+            vertices.append(matrix.on_point(x.value, y.value))
+        else:
+            if bezier or len(vertices) < 3:
+                continue
+            if math.dist(vertices[0], vertices[-1]) < .05:
+                vertices.pop()
+            proposal = arrow_geometry(vertices)
+            if proposal is not None:
+                base, tip = map(coords, proposal)
+                if all(0 <= v <= 1 for v in base + tip):
+                    found.append({"base": base, "tip": tip})
+    return found
+
+
 def scan(pdf, pages, command, language, timeout, toc_pages=(), digit_font=None):
     if pdf.stat().st_size > MAX_INPUT_BYTES:
         raise ValueError("PDF exceeds the preparation limit")
@@ -262,6 +348,7 @@ def scan(pdf, pages, command, language, timeout, toc_pages=(), digit_font=None):
             result["pages"].append(entry)
             try:
                 with closing(doc[number - 1]) as page, render(page) as image:
+                    entry["vector_arrow_candidates"] = vector_arrows(page)
                     panels = page_panels(image, any(lang in language.split("+") for lang in ("fas", "ara", "urd", "heb")))
                     for side, box in panels:
                         lines = ocr_panel(image, box, command, language, timeout)

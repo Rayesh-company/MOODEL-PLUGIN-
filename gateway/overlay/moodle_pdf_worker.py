@@ -548,6 +548,36 @@ def decode_units(page, layer, units, bounded):
     return fixed.decode("utf-16-le", "replace"), info
 
 
+def has_vector_graphics(page):
+    """Flag substantial path artwork that text extraction cannot describe."""
+    width, height = page.get_size()
+    edge = min(width, height)
+    if not math.isfinite(edge) or edge <= 0:
+        return True
+    # Ignore isolated page furniture, rules and simple equation frames. A graph
+    # can be one compound path or a group of small symbols across a circuit.
+    count = 0
+    left, bottom, right, top = width, height, 0, 0
+    for item in page.get_objects(filter=(raw.FPDF_PAGEOBJ_PATH,)):
+        segments = raw.FPDFPath_CountSegments(item.raw)
+        if segments < 6:
+            continue
+        x1, y1, x2, y2 = item.get_bounds()
+        if (x2 <= 0 or x1 >= width or y2 <= 0 or y1 >= height
+                or min(x2 - x1, y2 - y1) < edge * .002):
+            continue
+        if segments >= 12 and min(x2-x1, y2-y1) >= edge * .08:
+            return True
+        if not height * .08 < (y1+y2)/2 < height * .90:
+            continue
+        left, bottom = min(left, x1), min(bottom, y1)
+        right, top = max(right, x2), max(top, y2)
+        count += 1
+        if count >= 3 and max(right-left, top-bottom) >= edge * .08:
+            return True
+    return False
+
+
 def inspect_page(page, encodings=None):
     with closing(page.get_textpage()) as layer:
         text, info = native_text(page, layer, encodings)
@@ -561,7 +591,12 @@ def inspect_page(page, encodings=None):
             text = "\n".join("" if "\ufffd" in line else line for line in text.split("\n")).strip()
         # A visible gap preserves adjacent prose and never joins operands.
         text = INVALID_TEXT.sub("\ufffd", text)
-        if damaged or next(page.get_objects(filter=(raw.FPDF_PAGEOBJ_IMAGE,)), None) is not None:
+        try:
+            partial = (damaged or next(page.get_objects(filter=(raw.FPDF_PAGEOBJ_IMAGE,)), None) is not None
+                       or has_vector_graphics(page))
+        except (ValueError, OverflowError, pdfium.PdfiumError):
+            partial = True  # Preserve native text when geometry cannot be inspected.
+        if partial:
             result.update(status="unprocessed", reason="ocr-required")
         if text:
             result["text"] = text

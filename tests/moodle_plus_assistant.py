@@ -478,7 +478,7 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(pdf, "extract", return_value=newer) as extract:
             path = Path(folder) / "original.pdf"
             path.write_bytes(original)
-            for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4", "pdfium-v5", pdf.PROFILE):
+            for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4", "pdfium-v5", "pdfium-v6", pdf.PROFILE):
                 index = {"sha256": digest, "profile": profile, "pages": entries,
                          "revision": pdf._revision(prior, digest, entries, profile)}
                 source = dict(self.source, full_text=prior, id="source:weather",
@@ -578,6 +578,41 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ref["page"], 4)
         self.assertTrue(ref["partial"])
         self.assertEqual(ref["lineBoxes"], pages[-1]["lineBoxes"])
+
+    def test_caption_and_decimal_boundaries(self):
+        from api.moodle_assistant_api import excerpt_options, exact_source_quote
+        caption = "Figure 4.34 dc bias circuit with voltage feedback."
+        measurement = "At −6.13 V the measurement shown in Fig. 4.34 is stable."
+        text = f"{caption} {measurement}"
+        choices = excerpt_options([{"text": text, "figure_match": True}], [1])["1"]
+        self.assertIn(caption, choices)
+        self.assertIn(measurement, choices)
+        for fragment in ("34 dc bias circuit", "6.13 V", "13 V", "At −6", "Figure 4.3"):
+            self.assertIsNone(exact_source_quote(fragment, text))
+        self.assertIsNone(exact_source_quote("۷۵۸۰", "۰/۷۵۸۰"))
+        self.assertEqual(exact_source_quote("−6.13 V", text), "−6.13 V")
+
+    async def test_incomplete_figure_verdict_rechecks_identical_evidence_once(self):
+        from api.moodle_assistant_api import check_page_answer, UnverifiedQuestion
+        request = self.request.model_copy(update={"question": "Explain Figure 4.34 on page 76."})
+        quote = "The feedback path runs from collector to base."
+        parts = [{"page": 76, "text": quote, "figure_match": True}]
+        response = {"answer": "Collector to base.", "citations": [{"page": 76, "quote": quote}]}
+        cut = AIMessage(content="supported", response_metadata={"finish_reason": "length"})
+        for verdict in (AIMessage(content="supported"), cut, AIMessage(content="unsupported")):
+            usage = []
+            model = AsyncMock()
+            model.ainvoke.side_effect = [cut, verdict]
+            check = check_page_answer(model, request, parts, response, usage)
+            if verdict is not cut and verdict.content == "supported":
+                await check
+            else:
+                with self.assertRaises(UnverifiedQuestion):
+                    await check
+            first, second = model.ainvoke.await_args_list
+            self.assertEqual(first.args, second.args)
+            self.assertGreater(second.kwargs["max_tokens"], first.kwargs["max_tokens"])
+            self.assertEqual(len(usage), 2)
 
     async def test_table_priority_preserves_physical_page_and_full_id(self):
         parts = [{"page": 2, "text": "جدول :۲ داده"} for _ in range(50)]

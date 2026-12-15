@@ -23,8 +23,8 @@ from open_notebook.utils.moodle_pdf_worker import MAX_BYTES, MAX_PAGES, PAGES_PE
 
 
 WORKER_PATH = Path(__file__).with_name("moodle_pdf_worker.py")
-PROFILE = "pdfium-v6"
-PRIOR_RANGE_PROFILES = {"pdfium-v3", "pdfium-v4", "pdfium-v5"}
+PROFILE = "pdfium-v7"
+PRIOR_RANGE_PROFILES = {"pdfium-v3", "pdfium-v4", "pdfium-v5", "pdfium-v6"}
 LEGACY_PROFILE = "pdfium-v2"
 _prepared = OrderedDict()
 _pending = {}
