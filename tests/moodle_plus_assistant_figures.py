@@ -34,6 +34,10 @@ if __name__ == "__main__":
     assert row["sha1"] == "5e17de2c5e2b6c505ec6cd225ae3f7410b626ae1"
     with requests.Session() as session:
         session.trust_env = False
+        fraction = ask(session, row,
+                       "در صفحه ۹۰، در حل مثال ۴٫۲۲ برای محاسبه RC چه مقادیر عددی در صورت و مخرج کسر جایگذاری شده و حاصل نهایی چیست؟",
+                       90, "(20 V − 10 V − 2 V)/(2 mA) = (8 V)/(2 mA) = 4 kΩ")
+        assert all(term in fraction for term in ("20 V − 10 V − 2 V", "2 mA", "RC = 4 kΩ"))
         path = ask(session, row, "طبق توضیح شکل ۴٫۳۴ در صفحه ۷۶، مقاومت بازخورد بین کدام دو پایانه قرار دارد؟",
                    76, "collector to base")
         assert "کلکتور" in path and re.search("بیس|بِیس|base", path, re.I)

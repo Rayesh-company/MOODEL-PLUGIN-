@@ -146,7 +146,8 @@ while time.monotonic() < deadline:
         (asset.moodle_pdf.page_count ?? array::len(asset.moodle_pdf.pages ?? [])) AS pages, string::len(full_text ?? "") AS chars,
         string::contains(full_text ?? "", "vo = vi when vi = 10 V.") AS exact_formula,
         string::contains(full_text ?? "", "(12 V − 0.7 V)/(240 kΩ)") AS bias_fraction,
-        string::contains(full_text ?? "", "−6.13 V") AS negative_voltage
+        string::contains(full_text ?? "", "−6.13 V") AS negative_voltage,
+        string::contains(full_text ?? "", "(20 V − 10 V − 2 V)/(2 mA)") AS connected_fraction
         FROM %s;
     SELECT count() AS vectors FROM source_embedding WHERE source = %s GROUP ALL;
     SELECT status, result.processing_time AS processing_seconds FROM %s;
@@ -167,10 +168,10 @@ while time.monotonic() < deadline:
     if record["status"] in {"error","failed","canceled"}:
         raise SystemExit("Extraction command failed, inspect the saved task handle")
     if record["status"] == "completed" and record["text_ready_s"] is None:
-        assert evidence["profile"] in {"pdfium-v3", "pdfium-v4", "pdfium-v5", "pdfium-v6", "pdfium-v7"}
+        assert evidence["profile"] in {"pdfium-v3", "pdfium-v4", "pdfium-v5", "pdfium-v6", "pdfium-v7", "pdfium-v8"}
         assert evidence["pages"] == 100
         assert evidence["exact_formula"]
-        if evidence["profile"] in {"pdfium-v5", "pdfium-v6", "pdfium-v7"}:
+        if evidence["profile"] in {"pdfium-v5", "pdfium-v6", "pdfium-v7", "pdfium-v8"}:
             assert evidence["bias_fraction"] and evidence["negative_voltage"]
         record.update(text_ready_s=round(time.time() - record["started"], 2), **evidence)
         print(json.dumps(record), flush=True)
@@ -180,6 +181,13 @@ while time.monotonic() < deadline:
         assert embedding["success"], "Embedding job completed without publishing vectors"
     if record["text_ready_s"] is not None and embedding and record["embedded_chunks"]:
         assert record["embedded_chunks"] == embedding["expected_chunks"]
+        if evidence["profile"] == "pdfium-v8":
+            assert evidence["connected_fraction"]
+            found, = measure(f"""SELECT count() AS matches FROM source_embedding
+                WHERE source = {record['source']} AND string::contains(content, "(20 V − 10 V − 2 V)/(2 mA)")
+                GROUP ALL;""")
+            assert found and found[0]["matches"] >= 1
+            record["fraction_vectors"] = found[0]["matches"]
         record.update(vectors_observed_s=record.get("vectors_observed_s", round(time.time() - record["started"], 2)),
                       source_job_s=command.get("processing_seconds"),
                       embedding_job=embedding["id"], embedding_job_s=embedding.get("processing_seconds"))

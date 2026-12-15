@@ -478,7 +478,7 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(pdf, "extract", return_value=newer) as extract:
             path = Path(folder) / "original.pdf"
             path.write_bytes(original)
-            for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4", "pdfium-v5", "pdfium-v6", pdf.PROFILE):
+            for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4", "pdfium-v5", "pdfium-v6", "pdfium-v7", pdf.PROFILE):
                 index = {"sha256": digest, "profile": profile, "pages": entries,
                          "revision": pdf._revision(prior, digest, entries, profile)}
                 source = dict(self.source, full_text=prior, id="source:weather",
@@ -578,6 +578,33 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ref["page"], 4)
         self.assertTrue(ref["partial"])
         self.assertEqual(ref["lineBoxes"], pages[-1]["lineBoxes"])
+
+    def test_printed_substitution_requires_unique_equation_and_context(self):
+        from api.moodle_assistant_api import substitution_answer
+        formula = "RX = (VA − VB)/(I) = (18 V − 3 V)/(5 mA)"
+        result = "≅ 3 kΩ"
+        text = f"{formula} {result} EXAMPLE 7.3"
+        boxes = [(0, len(formula), [1, 10, 20, 70, 50]),
+                 (len(formula)+1, len(formula)+1+len(result), [2, 10, 5, 40, 18])]
+        part = dict(text=text, locations=boxes, page=8, key="file:1", paragraph=1)
+        question = "Which values are substituted for RX in example 7.3 on page 8?"
+        self.request.instructions = ""
+        self.request.language = "en"
+        self.request.question = question
+        response = substitution_answer(self.request, [part])
+        self.assertIn("18 V − 3 V", response["answer"])
+        self.assertIn("5 mA", response["answer"])
+        self.assertIn("RX ≅ 3 kΩ", response["answer"])
+        self.assertEqual(len(response["citations"][0]["lineBoxes"]), 2)
+        for parts in ([part, part], [dict(part, locations=[])], [dict(part, text=text.replace("3 kΩ", "x kΩ"))]):
+            self.assertIsNone(substitution_answer(self.request, parts))
+        for changed in (question.replace("7.3", "7.4"), question + " Use 6 mA.", question.replace("RX", "RY"),
+                        question.replace("8?", "9?"), "Why " + question):
+            self.request.question = changed
+            self.assertIsNone(substitution_answer(self.request, [part]))
+        self.request.question = question
+        self.request.instructions = "Give only a hint."
+        self.assertIsNone(substitution_answer(self.request, [part]))
 
     def test_caption_and_decimal_boundaries(self):
         from api.moodle_assistant_api import excerpt_options, exact_source_quote

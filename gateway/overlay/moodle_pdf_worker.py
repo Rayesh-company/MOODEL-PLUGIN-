@@ -257,6 +257,77 @@ def fraction_edits(layer, indexes, positions, result):
     return edits
 
 
+def reconnect_fractions(layer, indexes, positions, original, edits, rendered, info):
+    """Some producers paint long fractions after the body of the page."""
+    # A missing right-hand side must be followed by another relation.
+    if not re.search(r"=\s*[=≅]", rendered):
+        return rendered
+    source = dict(zip(positions, indexes))
+    signs = [i for i in positions if original[i] == "="]
+    output = [m.start() for m in re.finditer("=", rendered)]
+    if not signs or len(signs) != len(output) or len(signs) > 160:
+        return rendered
+    slots = {}
+    for i, offset in zip(signs, output):
+        if re.match(r"\s*[=≅]", rendered[offset+1:]):
+            x, b, r, t = layer.get_charbox(source[i])
+            slots[offset] = (r, (b+t)/2)
+    if not slots:
+        return rendered
+    lines = re.split(r"\r\n?|\n", rendered)
+    first = next(i for i, line in enumerate(lines) if line.strip())
+    bounds = {n+first-1: tuple(box) for n, *box in info.get("lineBoxes", [])}
+    targets = {}
+    for a, b, value in edits:
+        if rendered.count(value) != 1:
+            continue
+        start = rendered.index(value)
+        line = len(re.findall(r"\r\n?|\n", rendered[:start]))
+        if not lines[line].strip().startswith("("):
+            continue
+        bars = [layer.get_charbox(source[k]) for k in range(a, b) if original[k] == FRACTION_BAR]
+        left, y, _, _ = min(bars)
+        matches = [p for p, (r, h) in slots.items() if 1 <= left-r <= 7 and abs(y-h) <= 1]
+        # A long expression can wrap onto its own row between two equals signs.
+        if not matches and lines[line].strip() == value and len(bars) >= 2:
+            for p, (r, h) in slots.items():
+                following = next((q for q in output if q > p), None)
+                if (following in slots and rendered[p+1:following].isspace() and "\n" in rendered[p+1:following]
+                        and 20 < h-y < 40 and 20 < y-slots[following][1] < 40
+                        and left < r < max(g[2] for g in bars) and abs(left-slots[following][0]) < 30):
+                    matches.append(p)
+        if len(matches) != 1:
+            continue
+        pos = matches[0]
+        dest = len(re.findall(r"\r\n?|\n", rendered[:pos]))
+        if dest >= line or dest not in bounds or line not in bounds:
+            continue
+        if pos in targets:
+            return rendered
+        targets[pos] = (line, dest, value)
+    removed = {line for line, _, _ in targets.values()}
+    for line in removed:
+        rest = lines[line]
+        for src, _, value in targets.values():
+            if src == line:
+                rest = rest.replace(value, "", 1)
+        if rest.strip():
+            return rendered
+    for pos, (src, dest, value) in sorted(targets.items(), reverse=True):
+        if dest in removed:
+            return rendered
+        col = pos-max(rendered.rfind("\n", 0, pos), rendered.rfind("\r", 0, pos))
+        lines[dest] = (lines[dest][:col] + " " + value + " " + lines[dest][col:]).rstrip()
+        x, y, r, t = bounds[dest]
+        a, b, c, d = bounds[src]
+        bounds[dest] = min(x, a), min(y, b), max(r, c), max(t, d)
+    if not removed:
+        return rendered
+    info["lineBoxes"] = [[i-first+1-sum(j < i for j in removed), *box]
+                         for i, box in bounds.items() if i not in removed]
+    return "\n".join(line for i, line in enumerate(lines) if i not in removed)
+
+
 def repair_control_glyphs(layer, text, encodings, units, info):
     if not INVALID_TEXT.search(text):
         return text
@@ -290,6 +361,7 @@ def repair_control_glyphs(layer, text, encodings, units, info):
         if edits:
             # Merge the original PDF boxes when a stacked expression becomes one line.
             boxes = info.get("lineBoxes", [])
+            original = result.copy()
             for start, stop, replacement in reversed(edits):
                 first = len(re.findall(r"\r\n?|\n", text[:start].lstrip(" \t\r\n"))) + 1
                 delta = len(re.findall(r"\r\n?|\n", text[start:stop]))
@@ -302,6 +374,10 @@ def repair_control_glyphs(layer, text, encodings, units, info):
                 result[start:stop] = [replacement]
             if boxes:
                 info["lineBoxes"] = boxes
+                try:
+                    result = [reconnect_fractions(layer, indexes, positions, original, edits, "".join(result), info)]
+                except (ValueError, OverflowError, pdfium.PdfiumError):
+                    pass
     return "".join(result).replace(FRACTION_BAR, "\x01").replace("\x1e", "\x01")
 
 

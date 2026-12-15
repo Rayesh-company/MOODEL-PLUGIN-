@@ -15,6 +15,8 @@ from unittest.mock import patch
 
 build, baseline = [Path(arg).resolve() for arg in sys.argv[1:]]
 sys.path.insert(0, str(build))
+# Locked after checking the equation and its highlighted area on the rendered PDF.
+equations = json.loads((Path(__file__).resolve().parent / "fixtures" / "electronics-equations.json").read_text("utf8"))
 os.chdir(build)
 
 from api import moodle_assistant_api as assistant
@@ -54,6 +56,15 @@ async def main():
     assert await moodle_pdf.extract(file) == prepared
     warm_ms = (time.perf_counter() - before) * 1000
     pages = prepared["pages"]
+    assert len(equations) == 19
+    for number, equation, bounds in equations:
+        page = pages[number - 1]
+        lines = page["text"].splitlines()
+        assert lines.count(equation) == 1, (number, equation)
+        line = lines.index(equation) + 1
+        assert any(n == line and all(abs(x-y) <= 10 for x, y in zip(coords, bounds))
+                   for n, *coords in page["lineBoxes"]), (number, line, bounds)
+    assert not any(re.search(r"=\s*=", p["text"]) for p in pages)
 
     # These manually reviewed graphs and circuits are paths, not embedded bitmaps.
     vector_pages = {28, 32, 35, 43, 44, 45, 55, 61, 76, 77, 78, 84, 85, 92, 93, 95, 100}
@@ -120,11 +131,11 @@ async def main():
                     "pages": [[old[0]["status"], len(legacy_text), {}]]}
     legacy_index["revision"] = moodle_pdf._revision(legacy_text, legacy_index["sha256"],
                                                    legacy_index["pages"], moodle_pdf.LEGACY_PROFILE)
-    for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4", "pdfium-v5", "pdfium-v6"):
+    for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4", "pdfium-v5", "pdfium-v6", "pdfium-v7"):
         prior = dict(legacy_index, profile=profile, revision=moodle_pdf._revision(
             legacy_text, legacy_index["sha256"], legacy_index["pages"], profile))
         assert moodle_pdf.source_pages(legacy_text, prior)[0]["text"] == legacy_text
-    assert moodle_pdf.PROFILE == "pdfium-v7"
+    assert moodle_pdf.PROFILE == "pdfium-v8"
     try:
         moodle_pdf.source_pages(legacy_text + " altered", legacy_index)
     except ValueError:

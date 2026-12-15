@@ -118,6 +118,29 @@ class MoodlePdfTest(unittest.TestCase):
         layer.get_charbox.side_effect = [(0, 0, 8, 8), (1, 0, 9, 8)]
         self.assertIsNone(glyph("3"))
 
+    def test_detached_fraction_needs_an_empty_slot_and_unique_geometry(self):
+        layer = Mock()
+        marker = worker.FRACTION_BAR
+        value = "(a)/(b)"
+        source = list("Y == z\ntext\n" + marker + "ab\nend")
+        rendered = "Y == z\ntext\n" + value + "\nend"
+        indexes = list(range(len(source)))
+        boxes = {2: (1, 19, 5, 21), 3: (24, 19, 27, 21), 12: (8, 20, 20, 20.5)}
+        layer.get_charbox.side_effect = boxes.__getitem__
+        info = {"lineBoxes": [[1, 0, 190, 300, 210], [2, 0, 80, 120, 90],
+                              [3, 80, 120, 200, 280], [4, 0, 20, 80, 30]]}
+
+        def read(text):
+            return worker.reconnect_fractions(layer, indexes, indexes, source, [(12, 15, value)], text, info)
+
+        for sample in (rendered.replace("==", "= Q ="), rendered + value, rendered.replace(value, value + " note")):
+            self.assertEqual(read(sample), sample)
+        boxes[12] = (8, 26, 20, 26.5)
+        self.assertEqual(read(rendered), rendered)
+        boxes[12] = (8, 20, 20, 20.5)
+        self.assertEqual(read(rendered), "Y = (a)/(b) = z\ntext\nend")
+        self.assertEqual(info["lineBoxes"], [[1, 0, 120, 300, 280], [2, 0, 80, 120, 90], [3, 0, 20, 80, 30]])
+
     def test_fraction_requires_distinct_rows_and_preserves_a_minus(self):
         layer = Mock()
         marker = worker.FRACTION_BAR

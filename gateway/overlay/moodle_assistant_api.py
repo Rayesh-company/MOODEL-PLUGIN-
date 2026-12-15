@@ -177,6 +177,7 @@ class EvidenceSelection:
     corpus: list[dict] | None = None
     missing_sources: bool = False
     contents: dict | None = None
+    substitution: dict | None = None
 
 
 class InvalidReview(ValueError):
@@ -501,6 +502,8 @@ async def passages(request, usage=None):
             groups.append(tuple(n for n, part in enumerate(selected, 1) if part["page"] in window))
         return EvidenceSelection(selected, language, tuple(groups), result)
 
+    if direct := substitution_answer(request, result):
+        return EvidenceSelection([], substitution=direct)
     if focused := figure_focus(request.question, result):
         return EvidenceSelection(focused, corpus=result)
     anchors = prior_evidence(request, result)
@@ -607,6 +610,80 @@ REVIEW_OMISSIONS = {
 }
 
 
+def equation_excerpts(part, priorities):
+    """Keep the original equation and its adjacent continuation lines together."""
+    text = part["text"]
+    spans = part.get("locations", [])
+    for i, (start, end, _) in enumerate(spans):
+        if not 0 <= start < end <= len(text):
+            continue
+        lhs = re.match(r"([A-Za-zα-ωΑ-Ω][A-Za-zα-ωΑ-Ω0-9′_]{0,15})\s*[=≅]", text[start:end])
+        if not lhs or lhs[1].lower() not in priorities:
+            continue
+        for a, b, _ in spans[i+1:]:
+            if (not end < a < b <= len(text) or not text[end:a].isspace()
+                    or text[a] not in "=≅" or b-start > 225):
+                break
+            end = b
+        quote = text[start:end]
+        if 20 <= len(quote) <= 225 and "\ufffd" not in quote and not re.search(r"=\s*=|[=≅]$", quote):
+            yield quote
+
+
+def substitution_answer(request, corpus):
+    """Transcribe a unique printed substitution. Never calculate missing values."""
+    pages = explicit_pages(request.question)
+    if len(pages) != 1 or len(request.documents) != 1 or request.instructions.strip():
+        return None
+    q = re.sub(r"\d", lambda m: str(int(m[0])), request.question.replace("٫", "."))
+    if (not re.search(r"جایگذاری|جای‌گذاری|صورت و مخرج|substitut|numerator|تعويض|البسط", q, re.I)
+            or re.search(r"چرا|اگر|فرض|مقایسه|why|what if|compare|لماذا|إذا|شکل|figure", q, re.I)):
+        return None
+    parts = [p for p in corpus if p["page"] in pages]
+    example = re.search(r"(?:مثال|example)\s*(\d+(?:\.\d+)?)", q, re.I)
+    if example:
+        labels = {m[1] for part in parts for m in re.finditer(
+            r"(?:EXAMPLE|مثال)\s+(\d+(?:\.\d+)?)", part["text"])}
+        if labels != {example[1]}:
+            return None
+    # Extra numbers in the question can specify a different operating case.
+    remaining = q[:example.start()] + q[example.end():] if example else q
+    if re.findall(r"(?<!\w)\d+(?:\.\d+)?", remaining) != [str(next(iter(pages)))]:
+        return None
+    priorities = words(q)
+    options = [(i, s) for i, p in enumerate(parts, 1) for s in equation_excerpts(p, priorities)]
+    if len(options) != 1:
+        return None
+    passage, quote = options[0]
+    name = quote.split("=", 1)[0].strip()
+    if not re.fullmatch(r"[A-Za-zα-ωΑ-Ω][A-Za-zα-ωΑ-Ω0-9′_]{0,15}", name):
+        return None
+    if sum(len(re.findall(r"(?<!\w)" + re.escape(name) + r"\s*[=≅]", p["text"])) for p in parts) != 1:
+        return None
+    terms = re.split(r"\s*([=≅])\s*", quote)
+    quantity = r"−?\d+(?:\.\d+)?(?:\s*[pnuμmkMG]?(?:V|A|Ω|W|F|H|Hz))?"
+    if len(terms) < 5 or not all(terms) or not re.fullmatch(quantity, terms[-1]):
+        return None
+    operand = rf"{quantity}(?:\s*[+−]\s*{quantity})*"
+    for term in terms[2:-1:2]:
+        if pair := re.fullmatch(rf"\(({operand})\)/\(({operand})\)", term):
+            break
+    else:
+        return None
+    refs = source_citations([Citation(passage=passage, quote=quote)], parts)
+    if not refs[0].get("lineBoxes"):
+        return None
+    top, bottom = pair.groups()
+    relation = "≅" if "≅" in terms else "="
+    result = f"{name} {relation} {terms[-1]}"
+    answer = {
+        "fa": f"در محاسبهٔ {name}، صورت کسر «{top}» و مخرج آن «{bottom}» است. نتیجهٔ درج‌شده در جزوه {result} است.",
+        "ar": f"في حساب {name}، البسط هو «{top}» والمقام هو «{bottom}». النتيجة الواردة في النص هي {result}.",
+        "en": f"For {name}, the numerator is {top} and the denominator is {bottom}. The source gives {result}.",
+    }
+    return {"answer": answer[request.language], "citations": refs}
+
+
 def excerpt_options(parts, passages, focus=()):
     options = {}
     priorities = words(" ".join(focus))
@@ -643,13 +720,15 @@ def excerpt_options(parts, passages, focus=()):
             first = masked.split(". ", 1)[0]
             if 20 <= len(first) < 225 and "\ufffd" not in first:
                 candidates = [text[:len(first)+1].strip()]
+        equations = list(equation_excerpts(part, priorities))
+        candidates.extend(equations)
         if not candidates and "\ufffd" not in text:
             edge = text.rfind(" ", 40, 220)
             if edge > 0:
                 candidates = [text[:edge]]
         if candidates:
             options[str(passage)] = sorted(dict.fromkeys(candidates), key=lambda val: (
-                len(words(val) & priorities), len(words(val))), reverse=True)[:3]
+                val in equations, len(words(val) & priorities), len(words(val))), reverse=True)[:3]
     return options
 
 
@@ -1081,6 +1160,8 @@ async def generate_answer(request, usage):
     if evidence.contents is not None:
         return evidence.contents
     parts = evidence.parts
+    if evidence.substitution is not None:
+        return evidence.substitution
     context = {"history": [turn.model_dump(exclude={"citations"}) for turn in request.history],
                "question": request.question}
     set_context_passages(context, parts)
@@ -1096,6 +1177,14 @@ async def generate_answer(request, usage):
     adaptive = supplementary_allowed(request, evidence)
     guidance = INSTRUCTIONS + (REVIEW_INSTRUCTIONS if evidence.review_language else QUESTION_INSTRUCTIONS)
     guidance += ADAPTIVE_INSTRUCTIONS if adaptive else "\n" + SOURCE_ONLY
+    if requested_pages and any(next(equation_excerpts(p, words(request.question)), None)
+                               for p in parts if p["page"] in requested_pages):
+        guidance += (
+            "\nUse the matching equation in excerpt_options. Give a concise answer in the question language "
+            "with the stated substitution and result, preserving signs and units. Cite by one-based numeric "
+            'IDs, for example {"answer":"...","citations":[{"passage":1,"excerpt":1}]}. '
+            "Use the actual IDs. Never copy a formula into the citation field."
+        )
     if any(p.get("figure_match") for p in parts):
         guidance += (
             '\nFor a figure, prefer numeric excerpt IDs to copying quotes. Use the exact format '
