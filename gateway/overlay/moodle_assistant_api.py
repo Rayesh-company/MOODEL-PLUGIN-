@@ -16,7 +16,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from open_notebook.ai.provision import provision_langchain_model
 from open_notebook.database.repository import ensure_record_id, repo_query
 from open_notebook.utils import clean_thinking_content
-from open_notebook.utils.moodle_pdf import attachment_checkpoint, extract, source_pages, usable_page
+from open_notebook.utils.moodle_pdf import (
+    PROFILE, assistant_upload_pages, attachment_checkpoint, extract, source_pages, usable_page,
+)
 from open_notebook.utils.moodle_pdf_worker import MAX_TEXT_BYTES, PAGES_PER_RANGE, RANGED_MAX_PAGES
 from open_notebook.utils.text_utils import extract_text_content
 
@@ -211,6 +213,9 @@ async def published_sources(notebook, keys=None):
         result[key] = {"key": key, "title": (source.get("title") or key)[:255],
                        "revision": index["revision"] if index else hashlib.sha256(text.encode()).hexdigest(),
                        "text": text, "pages": pages}
+        if (keys is not None and index and index.get("profile") != PROFILE
+                and isinstance(asset.get("file_path"), str) and asset["file_path"]):
+            result[key]["original_upload"] = (asset["file_path"], index["sha256"])
     return result
 
 
@@ -425,6 +430,8 @@ async def passages(request, usage=None):
                 raise HTTPException(409)
             if source.get("pages") is not None:
                 document_pages = source["pages"]
+                if original := source.get("original_upload"):
+                    document_pages = await assistant_upload_pages(document_pages, *original)
                 result.extend(pdf_chunks(doc.key, document_pages))
             else:
                 result.extend(chunks(doc.key, source["text"]))

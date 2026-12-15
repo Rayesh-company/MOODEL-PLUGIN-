@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import time
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 build, baseline = [Path(arg).resolve() for arg in sys.argv[1:]]
@@ -105,6 +106,31 @@ async def main():
         pass
     else:
         raise AssertionError("Tampered legacy source validated")
+
+    # Recreate an older direct upload from the prior worker, preserving
+    # both the historical extraction and the Moodle publication revision.
+    with TemporaryDirectory() as uploads, patch.object(moodle_pdf, "UPLOADS_FOLDER", uploads):
+        path = Path(uploads) / "original.pdf"
+        path.write_bytes(file)
+        previous = moodle_pdf.indexed_extraction(
+            moodle_pdf.ExtractionOutput(identified_type="application/pdf", source_type="file"),
+            {"pages": old}, hashlib.sha256(file).hexdigest())
+        index = previous.metadata["moodle_pdf"]
+        index["profile"] = "pdfium-v4"
+        index["revision"] = moodle_pdf._revision(previous.content, index["sha256"],
+                                                 json.loads(index["pages"]), index["profile"])
+        source = {"id": "source:original", "full_text": previous.content,
+                  "asset": {"file_path": str(path), "moodle_pdf": index}}
+        query = assistant.Request(notebook="notebook:original", question="Table of contents",
+                                  documents=[dict(key=source["id"], kind="source", revision=index["revision"])])
+        with patch.object(assistant, "repo_query", side_effect=[[{"id": query.notebook}], [{"source": source}]]):
+            upgraded = await assistant.passages(query)
+        assert len(upgraded.contents["citations"]) == 31
+        assert "(12 V − 0.7 V)/(240 kΩ)" not in source["full_text"]
+        prior_pages = moodle_pdf.source_pages(previous.content, index)
+        assert await moodle_pdf.assistant_upload_pages(prior_pages, str(path), index["sha256"]) == pages
+        assert index["profile"] == "pdfium-v4"
+        assert "(12 V − 0.7 V)/(240 kΩ)" not in prior_pages[58]["text"]
 
     history = [{
         "question": "مهم‌ترین نکته‌های درس را برای مرور کوتاه خلاصه کن.",

@@ -437,6 +437,71 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
                                documents=[{"key": "source:weather", "kind": "source", "revision": self.source["revision"]}],
                                history=[{"question": "باران؟", "answer": "بارش باران"}])
 
+    async def test_legacy_upload_snapshot_is_bounded_and_preserves_coverage(self):
+        from open_notebook.utils import moodle_pdf as pdf
+        initial = [{"number": 1, "status": "readable", "text": "Original"},
+                   {"number": 2, "status": "blank"}]
+        data = b"%PDF-1.6 " + b"x"*2048
+        digest = hashlib.sha256(data).hexdigest()
+        with TemporaryDirectory() as parent, patch.object(pdf, "MAX_BYTES", 256), \
+                patch.object(pdf, "RANGED_MAX_BYTES", len(data)):
+            folder = Path(parent) / "uploads"
+            folder.mkdir()
+            outside = Path(parent) / "outside.pdf"
+            outside.write_bytes(data)
+            file = folder / "test.pdf"
+            file.write_bytes(data)
+            async def parse(path, identity):
+                self.assertNotEqual(path, file)
+                self.assertEqual(identity.hex(), digest)
+                self.assertEqual(path.read_bytes(), data)
+                return {"profile": pdf.PROFILE, "pages": [initial[0], dict(initial[0], number=2)]}
+            with patch.object(pdf, "UPLOADS_FOLDER", folder), \
+                    patch.object(pdf, "extract_verified_file", side_effect=parse) as extract:
+                self.assertIs(await pdf.assistant_upload_pages(initial, str(file), digest), initial)
+                self.assertFalse(extract.await_args.args[0].exists())
+                self.assertIs(await pdf.assistant_upload_pages(initial, str(outside), digest), initial)
+                file.write_bytes(data + b"x")
+                self.assertIs(await pdf.assistant_upload_pages(initial, str(file), digest), initial)
+                extract.assert_awaited_once()
+
+    async def test_old_upload_rehydrates_only_after_revision_and_byte_checks(self):
+        from open_notebook.utils import moodle_pdf as pdf
+        original = b"%PDF-1.6 original test bytes"
+        digest = hashlib.sha256(original).hexdigest()
+        prior = "1.1 ORIGINAL TITLE"
+        entries = [["readable", len(prior), {}]]
+        newer = {"profile": pdf.PROFILE, "pages": [
+            {"number": 1, "status": "readable", "text": "1.1 IMPROVED TITLE"}]}
+        self.request.question = "Table of contents"
+        with TemporaryDirectory() as folder, patch.object(pdf, "UPLOADS_FOLDER", folder), \
+                patch.object(pdf, "extract", return_value=newer) as extract:
+            path = Path(folder) / "original.pdf"
+            path.write_bytes(original)
+            for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4", pdf.PROFILE):
+                index = {"sha256": digest, "profile": profile, "pages": entries,
+                         "revision": pdf._revision(prior, digest, entries, profile)}
+                source = dict(self.source, full_text=prior, id="source:weather",
+                              asset={"file_path": str(path), "moodle_pdf": index})
+                async def query(sql, params):
+                    return [{"source": source}] if "reference" in sql else [{"id": self.request.notebook}]
+                with patch("api.moodle_assistant_api.repo_query", side_effect=query):
+                    self.request.documents[0].revision = index["revision"]
+                    answer = await ask(self.request)
+                    self.assertIn("ORIGINAL" if profile == pdf.PROFILE else "IMPROVED", answer["answer"])
+                    self.assertEqual(source["full_text"], prior)
+                    path.write_bytes(b"%PDF-1.6 changed")
+                    self.assertIn("ORIGINAL", (await ask(self.request))["answer"])
+                    path.write_bytes(original)
+                    source["asset"]["file_path"] = str(path.parent.parent / "untrusted.pdf")
+                    self.assertIn("ORIGINAL", (await ask(self.request))["answer"])
+                    source["asset"]["file_path"] = str(path)
+                    source["full_text"] = "Edited source"
+                    with self.assertRaises(HTTPException) as error:
+                        await ask(self.request)
+                    self.assertEqual(error.exception.status_code, 409)
+            self.assertEqual(extract.await_count, 3)
+
     async def test_cross_language_followup_carries_an_authorized_citation(self):
         quote = "The output voltage remains constant at 20 V."
         source = dict(self.source, pages=[

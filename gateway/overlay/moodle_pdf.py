@@ -13,11 +13,12 @@ from collections import OrderedDict
 from contextlib import closing, suppress
 from copy import deepcopy
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from content_core.common import ExtractionOutput
 from loguru import logger
 
-from open_notebook.config import DATA_FOLDER
+from open_notebook.config import DATA_FOLDER, UPLOADS_FOLDER
 from open_notebook.utils.moodle_pdf_worker import MAX_BYTES, MAX_PAGES, PAGES_PER_RANGE, RANGED_MAX_BYTES, RANGED_MAX_PAGES
 
 
@@ -314,6 +315,53 @@ def indexed_extraction(output, prepared, digest):
              "pages": json.dumps(entries, ensure_ascii=False, separators=(",", ":")),
              "revision": _revision(text, digest, entries)}
     return output.model_copy(update={"content": text, "metadata": {**output.metadata, "moodle_pdf": index}})
+
+
+def _snapshot_upload(filename, expected_digest, snapshot):
+    """Read only a bounded local upload. Bind the exact bytes passed to PDFium."""
+    path = Path(filename).resolve(strict=True)
+    if not path.is_relative_to(Path(UPLOADS_FOLDER).resolve(strict=True)) or not path.is_file():
+        return None
+    if path.stat().st_size > RANGED_MAX_BYTES:
+        return None
+    with path.open("rb") as source:
+        data = source.read(MAX_BYTES + 1)
+        if b"%PDF-" not in data[:1024]:
+            return None
+        digest = hashlib.sha256(data)
+        if len(data) <= MAX_BYTES:
+            return data if digest.hexdigest() == expected_digest else None
+        size = len(data)
+        with snapshot.open("xb") as target:
+            target.write(data)
+            while chunk := source.read(1024 * 1024):
+                size += len(chunk)
+                if size > RANGED_MAX_BYTES:
+                    return None
+                digest.update(chunk)
+                target.write(chunk)
+        return snapshot if digest.hexdigest() == expected_digest else None
+
+
+async def assistant_upload_pages(previous, filename, digest):
+    """Re-read an older validated index without rewriting notebook history or vectors."""
+    try:
+        with TemporaryDirectory() as folder:
+            snapshot = await asyncio.to_thread(_snapshot_upload, filename, digest, Path(folder) / "input.pdf")
+            if snapshot is None:
+                return previous
+            result = (await extract(snapshot) if isinstance(snapshot, bytes)
+                      else await extract_verified_file(snapshot, bytes.fromhex(digest)))
+    except (OSError, ValueError, RuntimeError):
+        return previous
+    pages = result.get("pages", [])
+    if result.get("issue") or result.get("profile") != PROFILE or len(pages) != len(previous):
+        return previous
+    # Keep blank and withheld pages excluded, even if a newer parser finds text.
+    if any(old["number"] != new["number"] or usable_page(old) != usable_page(new)
+           for old, new in zip(previous, pages)):
+        return previous
+    return pages
 
 
 def native_pdf_identity(path):
