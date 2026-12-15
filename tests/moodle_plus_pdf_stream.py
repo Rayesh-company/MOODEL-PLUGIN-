@@ -102,6 +102,13 @@ async def checkpoint_phase(phase, document):
     moodle_pdf._extract = tracked
     result = await moodle_pdf.extract_verified_file(document, file_key)
     pages = result["pages"]
+    if phase == "restart":
+        assert "RF = (VF)/(IF) = (0 V)/(2, 3, mA, . . . , or any positive value) = 0 Ω" in pages[12]["text"]
+        assert "(−5, −20, or any reverse-bias potential)/(0 mA) = ∞Ω" in pages[12]["text"]
+        assert "(10 V + 5 V − 0.7 V)/(4.7 kΩ + 2.2 kΩ) = (14.3 V)/(6.9 kΩ)" in pages[74]["text"]
+        assert "vo = vR = iRR = idR = (0)R = 0 V" in pages[88]["text"]
+        assert "Substituting id = 0 at vd = 0" in pages[88]["text"]
+        assert all(pages[i]["lineBoxes"] for i in (12, 74, 88))
     assert [page["number"] for page in pages] == list(range(1, 201))
     ready = sum(bool(page.get("text")) for page in pages)
     if phase == "interrupt":

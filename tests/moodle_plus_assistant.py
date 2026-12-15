@@ -478,7 +478,7 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(pdf, "extract", return_value=newer) as extract:
             path = Path(folder) / "original.pdf"
             path.write_bytes(original)
-            for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4", "pdfium-v5", "pdfium-v6", "pdfium-v7", pdf.PROFILE):
+            for profile in ("pdfium-v2", "pdfium-v3", "pdfium-v4", "pdfium-v5", "pdfium-v6", "pdfium-v7", "pdfium-v8", pdf.PROFILE):
                 index = {"sha256": digest, "profile": profile, "pages": entries,
                          "revision": pdf._revision(prior, digest, entries, profile)}
                 source = dict(self.source, full_text=prior, id="source:weather",

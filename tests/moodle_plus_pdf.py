@@ -118,6 +118,18 @@ class MoodlePdfTest(unittest.TestCase):
         layer.get_charbox.side_effect = [(0, 0, 8, 8), (1, 0, 9, 8)]
         self.assertIsNone(glyph("3"))
 
+    def test_diagram_geometry_rejects_mixed_rows_and_raised_powers(self):
+        layer = Mock()
+        text = "a b c = = = 0 V"
+        order = [0, 4, 8, 2, 6, 10, 12, 14]
+        boxes = {i: (x, 1, x+1, 7) for i, x in zip(
+            [i for i, c in enumerate(text) if c != " "], order)}
+        layer.get_charbox.side_effect = boxes.__getitem__
+        self.assertEqual(worker.diagram_equations(layer, text, text), [(text, "a = b = c = 0 V")])
+        for height in (4, 25):
+            boxes[text.index("0")] = (12, height, 13, height+6)
+            self.assertEqual(worker.diagram_equations(layer, text, text), [])
+
     def test_detached_fraction_needs_an_empty_slot_and_unique_geometry(self):
         layer = Mock()
         marker = worker.FRACTION_BAR

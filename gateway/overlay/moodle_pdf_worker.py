@@ -213,6 +213,71 @@ def fraction_operand(row):
     return re.sub(r"(?<=\S)([+−])", r" \1 ", text)
 
 
+def listed_operand(row):
+    """Preserve a horizontal list with prose, punctuation and signed values."""
+    if not row:
+        return None
+    row = sorted(row)
+    glyphs = "".join(g[-1] for g in row)
+    if (not re.fullmatch(r"[−0-9][a-zA-Z0-9.,−-]+", glyphs) or "," not in glyphs
+            or not re.search("[a-z]{4}", glyphs)):
+        return None
+    bases = [b for _, b, _, _, c in row if c.isalnum()]
+    if max(bases)-min(bases) > 3 or max(t for _, _, _, t, _ in row)-min(bases) > 11:
+        return None
+    value = ""
+    edge = None
+    for x, _, right, _, char in row:
+        if edge is not None:
+            gap = x-edge
+            if not -1 <= gap <= 7:
+                return None
+            if gap > 2.5:
+                value += " "
+        value += char
+        edge = right
+    return value
+
+
+def diagram_equations(layer, units, text):
+    """Reorder a single interleaved formula row only when the glyphs share a baseline."""
+    if not re.search(r"=(?:[ \t]*=){2,}", text):
+        return []
+    indexes = [i for i, c in enumerate(units) if c not in "\r\n"]
+    positions = [i for i, c in enumerate(text) if c not in "\r\n"]
+    if len(positions) != len(indexes):
+        return []
+    edits = []
+    mapping = dict(zip(positions, indexes))
+    for line in reversed(list(re.finditer(r"[^\r\n]+", text))):
+        s = line.group()
+        if (not re.fullmatch(r"[a-zA-Z0-9 ()=]{12,140}", s) or not re.search(r"= *= *=", s)
+                or not re.search(r"[a-zA-Z]", s)):
+            continue
+        painted = [(*layer.get_charbox(mapping[line.start()+i]), c)
+                   for i, c in enumerate(s) if c != " "]
+        row = sorted(painted)
+        if painted == row:
+            continue
+        if (not row or max(t for _, _, _, t, _ in row)-min(b for _, b, _, _, _ in row) > 11
+                or any(not -1.5 <= g[0]-f[2] <= 6 or g[0]-f[0] < .6 for f, g in zip(row, row[1:]))):
+            continue
+        signs = [(t+b)/2 for _, b, _, t, c in row if c == "="]
+        if max(signs)-min(signs) > .5:
+            continue
+        ordered = ""
+        for _, b, _, _, c in row:
+            if c.isalnum() and b > min(signs)-1:
+                break  # A raised power must never become part of a number.
+            if ordered and (c == "=" or ordered[-1] == "=" or c.isalpha() and ordered[-1].isdigit()):
+                ordered += " "
+            ordered += c
+        else:
+            if all(field.strip() for field in ordered.split("=")):
+                edits.append((s, ordered))
+    return edits
+
+
 def fraction_edits(layer, indexes, positions, result):
     """Use only connected horizontal bars and two distinct rows of source glyphs."""
     bars = [i for i in positions if result[i] == FRACTION_BAR]
@@ -248,7 +313,7 @@ def fraction_edits(layer, indexes, positions, result):
             start, stop = min(selected), max(selected)+1
             if any(start <= pos < stop and pos not in selected for pos in boxes):
                 continue
-            numerator, denominator = map(fraction_operand, rows)
+            numerator, denominator = (fraction_operand(row) or listed_operand(row) for row in rows)
             if numerator and denominator:
                 edits.append((start, stop, f"({numerator})/({denominator})"))
     edits.sort()
@@ -577,7 +642,16 @@ def native_text(page, layer, encodings=None):
         units, bounded = repair_math_whitespace(layer, units, bounded, encodings)
     text, info = decode_units(page, layer, units, bounded)
     if encodings is not None:
+        rows = []
+        if info.get("lineBoxes") and not (info.get("symbolChecks") or info.get("orderEdits") or page.get_rotation()):
+            try:
+                rows = diagram_equations(layer, units, text)
+            except (ValueError, OverflowError, pdfium.PdfiumError):
+                pass
         text = repair_control_glyphs(layer, text, encodings, units, info)
+        for before, after in rows:
+            if text.count(before) == 1:
+                text = text.replace(before, after, 1)
     return text, info
 
 
