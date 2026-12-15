@@ -152,6 +152,10 @@ async def main():
         for section in range(start, end + 1)]
     assert all(r.get("lineBoxes") and r["quote"] in " ".join(pages[r["page"]-1]["text"].split())
                and r["quote"] in contents["answer"] for r in references)
+    # Transcribed from 26 rendered crops. Include the running title for the partial first
+    # section and every continuation line, so a truncated heading fails even if its ID matches.
+    titles = "\n".join(r["quote"] for r in references if re.match(r"^\d+\.\d+ ", r["quote"]))
+    assert hashlib.sha256(titles.encode()).hexdigest() == "ddd54d109d1f6c56434e2c8cdaa635c4e86c5f6d489fcbd2c7ab1f13a2774ede"
     assert not contents["usage"]
 
     async def adverse(notebook, question, previous, texts, usage):
