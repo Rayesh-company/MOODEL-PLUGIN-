@@ -97,7 +97,83 @@ def toc_rows(image, box, lines, command, language, timeout):
     return rows
 
 
-def scan(pdf, pages, command, language, timeout, toc_pages=()):
+def persian_column(image, panel, font_path):
+    """Propose printed numbers in a Persian contents column for human review."""
+    import cv2
+    from PIL import ImageDraw, ImageFont
+
+    def normalized(gray):
+        y, x = np.where(gray < 165)
+        if not len(x):
+            raise ValueError("Empty digit")
+        crop = 255 - gray[y.min():y.max()+1, x.min():x.max()+1]
+        return cv2.resize(crop, (24, 36), interpolation=cv2.INTER_AREA).astype(float) / 255
+
+    font = ImageFont.truetype(str(font_path), 90)
+    templates = []
+    for digit in "۱۲۳۴۵۶۷۸۹":
+        with Image.new("L", (180, 180), 255) as glyph:
+            ImageDraw.Draw(glyph).text((15, 5), digit, font=font, fill=0)
+            templates.append(normalized(np.asarray(glyph)))
+    if len({glyph.tobytes() for glyph in templates}) != 9:
+        raise ValueError("Font must support Persian numerals")
+    templates = np.stack(templates)
+
+    x0, y0, x1, y1 = panel
+    with image.crop((x0, y0, x0 + int(.14 * (x1-x0)), y1)) as column:
+        gray = np.asarray(column)
+    stats = cv2.connectedComponentsWithStats((gray < 160).astype("uint8"))[2][1:]
+    scale = gray.shape[0]
+    heights = [h for _, _, _, h, _ in stats if .008 * scale <= h <= .025 * scale]
+    if len(heights) < 4:
+        return []
+    height = float(np.median(heights))
+    boxes = sorted((int(x), int(y), int(w), int(h)) for x, y, w, h, area in stats
+                   if area > .015 * height ** 2 and .28 * height <= h <= 1.25 * height)
+    if len(boxes) > 500:
+        return []
+    centers = []
+    for _, y, _, h in sorted(boxes, key=lambda b: b[1]):
+        if h >= .7 * height and (not centers or y+h/2-centers[-1] > .55 * height):
+            centers.append(y+h/2)
+    rows = []
+    for center in centers:
+        row = [box for box in boxes if abs(box[1]+box[3]/2-center) < .45 * height]
+        if not row or len(row) > 4 or any(b[0]-a[0]-a[2] > height for a, b in zip(row, row[1:])):
+            continue
+        digits = ""
+        for x, y, w, h in row:
+            # Persian zero is a raised dot. Exclude leader dots below the digit center.
+            if h < .6 * height:
+                if not digits or w > .5 * height or abs(y+h/2-center) > .2 * height:
+                    digits = ""
+                    break
+                digits += "0"
+                continue
+            if w > 1.9 * height or w < .18 * height:
+                digits = ""
+                break
+            # Adjacent wide digits can touch after scanning.
+            count = 2 if w > 1.2 * height else 1
+            for i in range(count):
+                sample = normalized(gray[y:y+h, x+i*w//count:x+(i+1)*w//count])
+                distances = ((templates - sample)**2).mean(axis=(1, 2))
+                if distances.min() > .27:
+                    digits = ""
+                    break
+                digits += str(int(distances.argmin())+1)
+            if not digits:
+                break
+        if not 1 <= len(digits) <= 4:
+            continue
+        region = [(x0+row[0][0])/image.width, (y0+min(b[1] for b in row))/image.height,
+                  (x0+max(b[0]+b[2] for b in row))/image.width, (y0+max(b[1]+b[3] for b in row))/image.height]
+        rows.append({"printed_page_candidate": int(digits), "number_region": region})
+    values = [row["printed_page_candidate"] for row in rows]
+    return rows if len(rows) >= 4 and values == sorted(values) else []
+
+
+def scan(pdf, pages, command, language, timeout, toc_pages=(), digit_font=None):
     if pdf.stat().st_size > MAX_INPUT_BYTES:
         raise ValueError("PDF exceeds the preparation limit")
     with pdf.open("rb") as stream:
@@ -117,6 +193,8 @@ def scan(pdf, pages, command, language, timeout, toc_pages=()):
                         record = {"side": side, "lines": lines}
                         if number in toc_pages:
                             record["toc_rows"] = toc_rows(image, box, lines, command, language, timeout)
+                            if digit_font and "fas" in language.split("+"):
+                                record["digit_candidates"] = persian_column(image, box, digit_font)
                         entry["panels"].append(record)
             except (pdfium.PdfiumError, ValueError, UnicodeError, subprocess.SubprocessError) as error:
                 entry["status"] = "incomplete"
@@ -133,7 +211,8 @@ if __name__ == "__main__":
     cli.add_argument("--timeout", type=int, default=20)
     cli.add_argument("--toc-page", type=int, action="append", default=[],
                      help="Also read a visible left page-number column separately on this PDF page")
+    cli.add_argument("--digit-font", type=Path, help="Local Persian font for optional OpenCV digit drafts")
     options = cli.parse_args()
     command = ["wsl.exe", "-d", options.wsl_distro, "--", "tesseract"] if options.wsl_distro else ["tesseract"]
     print(json.dumps(scan(options.pdf, list(dict.fromkeys(options.pages)), command, options.language,
-                          min(60, max(1, options.timeout)), options.toc_page), ensure_ascii=False, indent=2))
+                          min(60, max(1, options.timeout)), options.toc_page, options.digit_font), ensure_ascii=False, indent=2))

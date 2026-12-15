@@ -20,6 +20,45 @@ from langchain_core.messages import AIMessage
 
 
 class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
+    async def test_contents_uses_heading_pages_instead_of_top_hits(self):
+        source = self.review_source()
+        for i, page in enumerate(source["pages"]):
+            if i % 10 == 0:
+                page["text"] = f"3.{i//10+1} MAIN TOPIC\nAND APPLICATIONS\n" + page["text"]
+            else:
+                page["text"] += f"\n3.{i//10+1} Main Topic {i+100}"
+        with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": source}), \
+                patch.object(retrieval, "semantic_scores", side_effect=AssertionError("search")):
+            for question in ("موضوعات اصلی جزوه را به ترتیب و با شمارهٔ صفحه فهرست کن.",
+                             "List the main topics in order with page numbers.",
+                             "اعرض الموضوعات الرئيسية بالترتيب مع أرقام الصفحات."):
+                self.request.question = question
+                response = await ask(self.request)
+                self.assertEqual([c["page"] for c in response["citations"]], list(range(1, 95, 10)))
+                self.assertIn("3.10 MAIN TOPIC AND APPLICATIONS", response["answer"])
+                self.assertEqual(response["usage"], [])
+                Request.model_validate({**self.request.model_dump(), "history": [{
+                    "question": question, "answer": response["answer"],
+                    "citations": [dict(c, revision=source["revision"]) for c in response["citations"]]}]})
+
+    async def test_contents_bounds_and_discloses_overflow_and_missing_scans(self):
+        source = self.review_source()
+        source["pages"] = [{"number": i, "status": "readable", "text": f"1.{i} SECTION TITLE"}
+                           for i in range(1, 501)]
+        self.request.question = "Table of contents"
+        with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": source}):
+            response = await ask(self.request)
+            self.assertIn("Coverage is partial", response["answer"])
+            self.assertLessEqual(len(response["answer"]), 6000)
+            self.assertLessEqual(len(response["citations"]), 96)
+            self.assertEqual(response["citations"][0]["page"], 1)
+            self.assertEqual(response["citations"][-1]["page"], 500)
+            source["pages"] = [source["pages"][0], {"number": 2, "text": "", "status": "unprocessed",
+                                                     "reason": "ocr-required"}]
+            response = await ask(self.request)
+            self.assertIn("Coverage is partial", response["answer"])
+            self.assertEqual(len(response["citations"]), 1)
+
     async def test_persian_lesson_review_spans_the_pdf_but_not_a_topic_request(self):
         pages = [{"number": i, "status": "readable", "text": f"متن درس بخش {i}"}
                  for i in range(1, 95)]
@@ -406,10 +445,12 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
             for n in range(1, 101)
         ])
         self.request.question = "تنظیم‌کنندهٔ زنری رو بیشتر توضیح بده"
-        for revision, expected in ((self.source["revision"], True), ("0"*64, False)):
+        for spelling, revision, expected in (("زنر", self.source["revision"], True),
+                                             ("زینر", self.source["revision"], True),
+                                             ("زینر", "0"*64, False), ("زنر", "0"*64, False)):
             self.request.history = Request.model_validate({
                 **self.request.model_dump(), "history": [
-                    {"question": "خلاصه درس", "answer": "دیود زنر خروجی را ثابت می‌کند.",
+                    {"question": "خلاصه درس", "answer": f"دیود {spelling} خروجی را ثابت می‌کند.",
                      "citations": [{"key": "source:weather", "revision": revision, "page": 4,
                                     "paragraph": 1, "quote": quote}]},
                     {"question": "توضیح بده", "answer": ""},
@@ -540,6 +581,16 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
             evidence = await passages(self.request)
         self.assertEqual([(p["page"], p["text"]) for p in evidence.parts], [(4, target)])
 
+    async def test_figure_retains_cross_page_continuation_with_its_own_page(self):
+        target = "Fig. 3.12 shows a switch with a very small"
+        next_line = "series resistance as in Fig. 3.12(a)."
+        self.source["pages"] = [{"number": 8, "status": "readable", "text": target},
+                                {"number": 9, "status": "readable", "text": next_line}]
+        self.request.question = "What happens in figure 3.12 on page 8?"
+        with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": self.source}):
+            evidence = await passages(self.request)
+        self.assertEqual([(p["page"], p["text"]) for p in evidence.parts], [(8, target), (9, next_line)])
+
     async def test_figure_answer_must_cite_the_component_and_its_action(self):
         condition = "The input and output duplicate each other until the input reaches 20 V."
         event = "Z2 will then turn on."
@@ -566,6 +617,23 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
             result = await ask(self.request)
         self.assertEqual([cite["quote"] for cite in result["citations"]], [f"{condition} {event}"])
         self.assertEqual(len(result["usage"]), 3)
+
+    async def test_figure_retry_checks_adjacent_evidence_even_when_model_repeats_short_quote(self):
+        condition = "The input increases until the threshold of 8 V."
+        event = "D3 starts conducting."
+        self.source["pages"] = [{"number": 7, "status": "readable",
+                                 "text": f"Figure 5.12. {condition} {event}"}]
+        self.request.question = "On page 7, what happens at 8 V in Fig. 5.12?"
+        draft = AIMessage(content=json.dumps({"answer": "At 8 V, D3 conducts.",
+                                              "citations": [{"passage": 1, "quote": condition}]}))
+        model = AsyncMock()
+        model.ainvoke.side_effect = [draft, draft, AIMessage(content='{"status":"supported"}')]
+        with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": self.source}), \
+                patch("api.moodle_assistant_api.provision_langchain_model", return_value=model):
+            result = await ask(self.request)
+        self.assertIn("D3 conducts", result["answer"])
+        self.assertEqual(result["citations"][0]["quote"], condition + " " + event)
+        self.assertEqual(model.ainvoke.await_count, 3)
 
     async def test_prepared_pdf_requires_exact_notebook_source_and_revision(self):
         from api.moodle_assistant_api import PdfStatusRequest, pdf_status

@@ -87,6 +87,19 @@ async def main():
         documents=[dict(key="file:137", kind="pdf", revision=digest, data=base64.b64encode(file).decode())],
         question="تنظیم‌کنندهٔ زنری رو بیشتر توضیح بده")
 
+    contents = await assistant.ask(request.model_copy(update={
+        "question": "موضوعات اصلی جزوه را به ترتیب و با شمارهٔ صفحه فهرست کن."}))
+    references = contents["citations"]
+    assert [r["page"] for r in references] == [
+        1, 2, 5, 8, 14, 23, 23, 24, 24, 26, 30, 31, 38, 39, 41, 45, 47, 49, 51, 54,
+        54, 55, 57, 64, 68, 76, 79, 85, 91, 96, 99]
+    assert [m[1] for r in references if (m := re.match(r"^(\d+\.\d+) ", r["quote"]))] == [
+        f"{chapter}.{section}" for chapter, start, end in [(2, 11, 13), (3, 1, 12), (4, 1, 11)]
+        for section in range(start, end + 1)]
+    assert all(r.get("lineBoxes") and r["quote"] in " ".join(pages[r["page"]-1]["text"].split())
+               and r["quote"] in contents["answer"] for r in references)
+    assert not contents["usage"]
+
     async def adverse(notebook, question, previous, texts, usage):
         return list(range(len(texts)))
 
@@ -94,7 +107,7 @@ async def main():
         evidence = await assistant.passages(request)
     assert any(anchor in p["text"] for p in evidence.parts)
     assert 5 in [p["page"] for p in evidence.parts], "The continuation page must be in context"
-    print(json.dumps({"pdf_sha1": digest, "baseline": metrics(old), "candidate": metrics(pages),
+    print(json.dumps({"pdf_sha1": digest, "contents_citations": len(references), "baseline": metrics(old), "candidate": metrics(pages),
                       "gold_fields_baseline": sum(s in old_p4 for s in gold),
                       "gold_fields_candidate": sum(s in p4 for s in gold),
                       "cold_old_ms": round(old_ms, 1), "cold_new_ms": round(new_ms, 1),

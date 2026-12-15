@@ -197,3 +197,148 @@ def select_sections(sections):
         groups.append(tuple(range(len(selected) + 1, len(selected) + len(section) + 1)))
         selected.extend(section)
     return selected, tuple(groups)
+
+
+CONTENTS = {
+    "fa": ("موضوعات اصلی جزوه را به ترتیب و با شمارهٔ صفحه فهرست کن", "فهرست مطالب",
+           "فهرست مطالب جزوه", "فهرست مطالب را با شماره صفحه بده", "سرفصل ها"),
+    "en": ("List the main topics in order with page numbers", "contents", "table of contents",
+           "show the table of contents", "list the main topics with page numbers"),
+    "ar": ("اعرض الموضوعات الرئيسية بالترتيب مع أرقام الصفحات", "فهرس المحتويات", "الفهرس"),
+}
+
+
+def contents_language(question):
+    query = " ".join(tokens(question)).removeprefix("لطفا ").removeprefix("please ")
+    return next((language for language, prompts in CONTENTS.items()
+                 if any(query == " ".join(tokens(prompt)) for prompt in prompts)), None)
+
+
+SECTION = re.compile(r"^(\d{1,3}(?:[.٫]\d{1,3}){1,3})[.)]?\s+([^\W\d_].{2,110})$")
+SUPPLEMENT = {"problems", "exercises", "references", "bibliography", "appendix", "summary",
+              "تمرین ها", "تمرینات", "منابع", "خلاصه", "المراجع", "التمارين"}
+
+
+def slide_titles(pages, by_page):
+    """Select prominent, isolated lines near the top of slides, excluding footer text."""
+    seen = set()
+    for page in pages:
+        lines = page["text"].splitlines()
+        boxes = [b for b in page.get("lineBoxes", []) if 1 <= b[0] <= len(lines)]
+        if len(boxes) < 2 or _chapter_page(page):
+            continue
+        top = max(b[4] for b in boxes)
+        for n, _, bottom, _, upper in boxes[:3]:
+            line = " ".join(lines[n-1].split())
+            signature = " ".join(tokens(line))
+            if (upper < top * .75 or upper-bottom < top * .048 or not line
+                    or re.match(r"^(?:شکل|جدول|figure|table|fig\.?)\s", line, re.I)
+                    or not line[0].isalpha() or not 2 <= len(signature.split()) <= 12
+                    or len(line) > 95 or line.endswith((".", "،", ":", ",")) or "\ufffd" in line
+                    or any(bottom - top * .06 < b[4] <= bottom for b in boxes)):
+                continue
+            if signature in seen:
+                break
+            part = next((p for p in by_page.get(page["number"], []) if line in p["text"]), None)
+            if part:
+                seen.add(signature)
+                yield part, line, False
+            break
+
+
+def contents_rows(pages, parts):
+    """Scan original lines, but only expose exact spans in authorized passages."""
+    by_page = {}
+    for part in parts:
+        by_page.setdefault(part["page"], []).append(part)
+    headings, samples, running = [], [], {}
+    numbered = set()
+    seen = set()
+    gaps = False
+    content = _content_lines(pages)
+    for page in sorted(pages, key=lambda p: p["number"]):
+        number = page["number"]
+        candidates = by_page.get(number, [])
+        if not candidates:
+            gaps |= page["status"] != "blank"
+            continue
+        lines = [" ".join(line.split()) for line in page["text"].splitlines()]
+        allowed = {n for n, _ in content[number]}
+        sample = None
+        for i, line in enumerate(lines):
+            if not line or "\ufffd" in line or len(line) > 140 or i+1 not in allowed:
+                continue
+            signature = " ".join(tokens(line))
+            match = SECTION.fullmatch(line)
+            if line.lower() == "chapter" and i < 3:
+                for end in range(i+1, min(i+4, len(lines))):
+                    if SECTION.fullmatch(lines[end]) or not lines[end]:
+                        break
+                    line += " " + lines[end]
+                if len(line) > 140 or "\ufffd" in line or not re.search(r"\b\d{1,3}\b", line):
+                    continue
+            elif match:
+                key, title = match.groups()
+                if title[0].islower() or re.search(r"[.!?:;]\s|[.!?:;]$", title):
+                    continue
+                header = re.fullmatch(r"(.{4,90})\s+\d{1,4}", title)
+                if header and (header[1].isalpha() or header[1].istitle()):
+                    short = line.rsplit(" ", 1)[0]
+                    part = next((p for p in candidates if short in p["text"]), None)
+                    if part:
+                        running.setdefault((key, short), []).append(part)
+                    continue
+                # Suppress running headers ending in a printed page number and equations.
+                if (key in seen or re.search(r"\s\d+$|[=<>≦≧]", title)
+                        or sum(c.isalpha() for c in title) < 4):
+                    continue
+                following = lines[i+1] if i+1 < len(lines) else ""
+                if (title.isupper() and re.fullmatch(r"[A-Z][A-Z ,()&/\-–—]{3,55}", following)
+                        and len(line + following) < 140 and following.lower() not in SUPPLEMENT
+                        and any(line + " " + following in p["text"] for p in candidates)):
+                    line += " " + following
+            elif CHAPTER.fullmatch(signature):
+                if _chapter_page(page) and i+1 < len(lines):
+                    expanded = line + " " + lines[i+1]
+                    if (len(expanded) <= 120 and lines[i+1][:1].isalpha() and "\ufffd" not in expanded
+                            and any(expanded in p["text"] for p in candidates)):
+                        line = expanded
+            elif signature not in SUPPLEMENT:
+                if (sample is None and 2 <= len(signature.split()) <= 12 and len(line) <= 95
+                        and sum(c.isalpha() for c in line) >= 8 and not re.search(r"[=<>]|[.!?؟]$", line)):
+                    part = next((p for p in candidates if line in p["text"]), None)
+                    if part:
+                        sample = (part, line, True)
+                continue
+            part = next((p for p in candidates if line in p["text"]), None)
+            if part:
+                if match:
+                    seen.add(key)
+                    numbered.add(key.split(".")[0])
+                headings.append((part, line, False))
+        if not sample:
+            for part in candidates:
+                quote = part["text"][:90].rsplit(" ", 1)[0] if len(part["text"]) > 90 else part["text"]
+                if quote and "\ufffd" not in quote and any(c.isalpha() for c in quote):
+                    sample = (part, quote, True)
+                    break
+        if sample:
+            samples.append(sample)
+    # For files beginning mid-section, repeated running titles can be the
+    # only evidence of the preceding topic. Cite the first observed header.
+    for (key, short), matches in running.items():
+        if (key not in seen and key.split(".")[0] in numbered
+                and len({p["page"] for p in matches}) >= 2):
+            headings.append((matches[0], short, True))
+            seen.add(key)
+    if not numbered:
+        occupied = {part["page"] for part, _, _ in headings}
+        headings.extend(row for row in slide_titles(pages, by_page) if row[0]["page"] not in occupied)
+    headings.sort(key=lambda row: row[0]["page"])
+    if not headings:
+        return samples, True
+    # A split PDF can begin in the middle of a section. Preserve an opening
+    # excerpt without presenting it as the original section heading.
+    if samples and samples[0][0]["page"] < headings[0][0]["page"]:
+        headings.insert(0, samples[0])
+    return headings, gaps

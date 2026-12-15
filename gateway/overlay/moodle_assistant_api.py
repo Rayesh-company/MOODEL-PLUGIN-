@@ -20,7 +20,7 @@ from open_notebook.utils.moodle_pdf import attachment_checkpoint, extract, sourc
 from open_notebook.utils.moodle_pdf_worker import MAX_TEXT_BYTES, PAGES_PER_RANGE, RANGED_MAX_PAGES
 from open_notebook.utils.text_utils import extract_text_content
 
-from api.moodle_assistant_outline import outline_review
+from api.moodle_assistant_outline import contents_language, contents_rows, outline_review
 from api.moodle_assistant_retrieval import (
     CONTEXT_CHARS,
     MAX_RESULTS,
@@ -88,7 +88,7 @@ class PriorCitation(BaseModel):
 class Turn(BaseModel):
     question: str = Field(max_length=1500)
     answer: str = Field(max_length=6000)
-    citations: list[PriorCitation] = Field(default_factory=list, max_length=5)
+    citations: list[PriorCitation] = Field(default_factory=list, max_length=96)
 
 
 class Request(Scope):
@@ -174,6 +174,7 @@ class EvidenceSelection:
     review_groups: tuple[tuple[int, ...], ...] = ()
     corpus: list[dict] | None = None
     missing_sources: bool = False
+    contents: dict | None = None
 
 
 class InvalidReview(ValueError):
@@ -263,22 +264,32 @@ def topic_words(text):
     return terms | {term[:-1] for term in terms if len(term) >= 4 and term.endswith("ی")}
 
 
+def followup_terms(text):
+    # Loanwords may be transcribed with or without a medial yeh. Use the
+    # alternate spelling for retrieval only, never for quotation matching.
+    terms = topic_words(text)
+    return terms | {term[:i] + term[i+1:] for term in terms
+                    if re.fullmatch(r"[\u0621-\u06cc]{4,32}", term)
+                    for i in range(1, len(term)-1) if term[i] == "ی"}
+
+
 def prior_evidence(request, parts):
     """Use only exact quotations that still exist in the authorized revision."""
     revisions = {document.key: document.revision for document in request.documents}
-    current = topic_words(request.question)
+    terms = followup_terms if words(request.question) & FOLLOWUP_FILLER else topic_words
+    current = terms(request.question)
     pages = explicit_pages(request.question)
     for turn in reversed(request.history):
         if not turn.citations or not turn.answer:
             continue
-        overlap = current & topic_words(turn.answer)
+        overlap = current & terms(turn.answer)
         if not overlap and (current or not (words(request.question) & FOLLOWUP_FILLER)):
             continue
         # Review citations are in the same order as the numbered teaching points.
         points = re.findall(r"^\d+\. (.+)$", turn.answer, re.M)
         refs = turn.citations
         if len(points) == len(refs):
-            refs = [ref for point, ref in zip(points, refs) if not current or current & topic_words(point)]
+            refs = [ref for point, ref in zip(points, refs) if not current or current & terms(point)]
         matched = []
         for ref in refs:
             if revisions.get(ref.key) != ref.revision or (pages and ref.page not in pages):
@@ -288,7 +299,7 @@ def prior_evidence(request, parts):
             if match is not None:
                 matched.append(match)
         if matched:
-            return matched
+            return matched[:5]
     return []
 
 
@@ -330,6 +341,21 @@ def figure_focus(question, parts):
     # An explicit figure in a specific page disambiguates over page-wide matches.
     if len(focused) > 8:
         return []
+    # A paragraph may continue after the diagram on the next physical page.
+    # Require the same document, exact figure number and a mid-sentence opening.
+    for anchor in focused.copy():
+        if len(focused) >= 8 or anchor["page"] + 1 in requested_pages:
+            continue
+        next_part = next((p for p in parts if p["key"] == anchor["key"]
+                          and p["page"] == anchor["page"] + 1 and not p.get("reviewed")), None)
+        if not next_part or not next_part["text"][:1].islower():
+            continue
+        marker = FIGURE.search(next_part["text"][:350].translate(TRANSLATE))
+        if (marker and marker.groups() in figures and not any(
+                p["key"] == anchor["key"] and p["page"] == next_part["page"] for p in focused)):
+            stop = re.search(r"[.!?؟](?=\s|$)", next_part["text"][marker.end():])
+            end = marker.end() + stop.end() if stop else marker.end()
+            focused.append(dict(next_part, text=next_part["text"][:end], continuation=True))
     return focused
 
 
@@ -388,8 +414,9 @@ async def passages(request, usage=None):
     keys = [doc.key for doc in request.documents if doc.kind == "source"]
     sources = await published_sources(request.notebook, keys) if keys else {}
     result = []
-    document_pages = None
+    documents = {}
     for doc in request.documents:
+        document_pages = None
         if doc.reviewed and doc.kind != "prepared_pdf":
             raise HTTPException(400)
         if doc.kind == "source":
@@ -431,10 +458,14 @@ async def passages(request, usage=None):
                 document_pages = manifest["pages"]
                 requires_ocr |= any(p.get("reason") == "ocr-required" for p in document_pages)
                 result.extend(pdf_chunks(doc.key, document_pages))
+        if document_pages:
+            documents[doc.key] = document_pages
     if not result:
         if requires_ocr:
             raise ImageOnlyEvidence()
         raise HTTPException(422)
+    if documents and (language := contents_language(request.question)):
+        return EvidenceSelection([], contents=render_contents(request.documents, documents, result, language))
     previous = request.history[-1].question if request.history else ""
     previous_answer = request.history[-1].answer if request.history else ""
     if len(request.documents) > 1 and (language := review_language(request.question, previous)):
@@ -494,6 +525,8 @@ Cite each claim, maximum five passages. Give enough context to identify what the
 If excerpt_options is provided, a citation can instead use {"passage":1,"excerpt":1},
 where excerpt is the one-based list position for that passage.
 For a comparison, cite each side. Treat an explicitly requested page as primary evidence.
+If figure_continuations is present, these passages begin on the next physical page and refer to
+the same figure. Use them only to complete the explanation and cite the continuation separately.
 Distinguish examples and figures even when they use the same numerical value. State the specific
 case or ask a focused question if the evidence supports different readings.
 """
@@ -581,6 +614,14 @@ def excerpt_options(parts, passages, focus=()):
             bounds = [0, *(match.end() for match in re.finditer(r"[.!?؟]\s+", text)), len(text)]
             candidates.extend(pair for start, end in zip(bounds, bounds[2:])
                               if 35 <= len(pair := text[start:end].strip()) <= 225 and "\ufffd" not in pair)
+            # A caption can interrupt the final clause before the next page.
+            # Only shorten the excerpt, never splice noncontiguous source spans.
+            candidates = [re.split(r"\s+Figure\s+\d+\.\d+\s", c, maxsplit=1)[0] for c in candidates]
+            candidates = [c for c in candidates if len(c) >= 25]
+        if part.get("continuation"):
+            first = text.split(". ", 1)[0]
+            if 20 <= len(first) < 225 and "\ufffd" not in first:
+                candidates = [text[:len(first)+1].strip()]
         if not candidates and "\ufffd" not in text:
             edge = text.rfind(" ", 40, 220)
             if edge > 0:
@@ -631,6 +672,39 @@ def source_citations(references, parts, excerpts=None):
                 citation["lineBoxes"] = boxes
         citations.append(citation)
     return citations
+
+
+def render_contents(documents, pages, parts, language):
+    title, source, page, partial, sample = {
+        "fa": ("فهرست عنوان‌های شناسایی‌شده به ترتیب صفحهٔ PDF", "منبع", "صفحه",
+               "پوشش ناقص است. برخی صفحات یا عنوان‌ها در این فهرست نیامده‌اند.", "گزیدهٔ متن"),
+        "en": ("Detected headings in PDF page order", "Source", "Page",
+               "Coverage is partial. Some pages or headings are omitted.", "Text excerpt"),
+        "ar": ("العناوين المكتشفة بترتيب صفحات PDF", "المصدر", "صفحة",
+               "التغطية جزئية. بعض الصفحات أو العناوين غير مدرجة.", "مقتطف"),
+    }[language]
+    lines, citations = [title], []
+    incomplete = False
+    for index, doc in enumerate(documents, 1):
+        rows, gaps = contents_rows(pages.get(doc.key, []), [p for p in parts if p["key"] == doc.key])
+        incomplete |= gaps or not rows
+        if len(documents) > 1:
+            lines.append(f"{source} {index}")
+        # Keep history replayable within the same request schema. Distribute
+        # overflow across the document so late sections stay reachable.
+        limit = 96 // len(documents)
+        if len(rows) > limit or sum(len(quote) + 35 for _, quote, _ in rows) > 5500 // len(documents):
+            incomplete = True
+            limit = min(limit, (5500 // len(documents)) // max(len(quote) + 35 for _, quote, _ in rows))
+            rows = [rows[round(i * (len(rows)-1) / (limit-1))] for i in range(limit)]
+        for part, quote, excerpt in rows:
+            ref = Citation(passage=1, quote=quote)
+            citations.extend(source_citations([ref], [part]))
+            label = f"{sample} — " if excerpt else ""
+            lines.append(f"{len(citations)}. {page} {part['page']} — {label}{quote}")
+    if incomplete:
+        lines.append(partial)
+    return {"answer": "\n".join(lines) if citations else "", "citations": citations}
 
 
 def clean_answer_text(text):
@@ -784,12 +858,13 @@ def record_chat_usage(call, message):
 def verified_excerpt_fallback(request, parts):
     """Offer attested source excerpts if a generated explanation could not be verified."""
     anchors = prior_evidence(request, parts)
+    revisions = {document.key: document.revision for document in request.documents}
     citations = []
     for index, part in enumerate(parts, 1):
         if part not in anchors:
             continue
         matched = next((ref for turn in reversed(request.history) for ref in turn.citations
-                        if ref.key == part["key"] and ref.page == part["page"]
+                        if ref.key == part["key"] and ref.revision == revisions.get(ref.key) and ref.page == part["page"]
                         and ref.quote in part["text"] and "\ufffd" not in ref.quote), None)
         if matched:
             citations.extend(source_citations([Citation(passage=index, quote=matched.quote)], parts))
@@ -811,7 +886,7 @@ def verified_excerpt_fallback(request, parts):
     return None
 
 
-async def check_page_answer(model, request, parts, response, usage):
+async def check_page_answer(model, request, parts, response, usage, *, retry=False):
     pages = explicit_pages(request.question)
     selected = [p for p in parts if p["page"] in pages]
     if not selected or not (any(c.isdecimal() for c in response["answer"])
@@ -820,9 +895,32 @@ async def check_page_answer(model, request, parts, response, usage):
     cites = [cite["quote"] for cite in response["citations"] if cite["page"] in pages]
     if not cites:
         raise UnverifiedQuestion("missing_page_citation")
+    continuations = [p for p in parts if p.get("continuation")]
+    if continuations:
+        cites.extend(c["quote"] for c in response["citations"] if any(
+            c["key"] == p["key"] and c["page"] == p["page"] for p in continuations))
     # Citing a nearby sentence with the right number does not support a claim
     # about a named component such as Z2 unless the excerpt also identifies it.
     identifiers = {token for token in tokens(response["answer"]) if re.fullmatch(r"[a-z]{1,5}[0-9]{1,4}", token)}
+    missing = identifiers - words(" ".join(cites))
+    if retry and missing:
+        # A model may repeat the condition but omit the immediately adjacent
+        # event. Expand only an existing exact quote in the same figure passage.
+        # The independent claim verifier below still has to approve the result.
+        for index, cite in enumerate(response["citations"]):
+            for part in selected:
+                if not part.get("figure_match") or any(part[k] != cite[k] for k in ("key", "page", "paragraph")):
+                    continue
+                options = excerpt_options([part], [1], [response["answer"]]).get("1", [])
+                expanded = next((q for q in options if cite["quote"] in q and missing <= words(q)), None)
+                if expanded:
+                    response["citations"][index], = source_citations([Citation(passage=1, quote=expanded)], [part])
+                    break
+            else:
+                continue
+            break
+        cites = [cite["quote"] for cite in response["citations"] if cite["page"] in pages or any(
+            cite["key"] == p["key"] and cite["page"] == p["page"] for p in continuations)]
     if identifiers - words(" ".join(cites)):
         raise UnverifiedQuestion("missing_cited_reference")
     call = {"kind": "chat", "input": None, "output": None}
@@ -844,6 +942,7 @@ async def check_page_answer(model, request, parts, response, usage):
             "answer": response["answer"],
             "citations": cites,
             "requested_page_passages": [p["text"] for p in selected],
+            "figure_continuations": [p["text"] for p in continuations],
         }, ensure_ascii=False)),
     ]
     message = await model.ainvoke(prompt, max_tokens=300)
@@ -858,6 +957,8 @@ def set_context_passages(context, parts):
     context["passages"] = {str(i): p["text"] for i, p in enumerate(parts, 1)}
     if pages := {str(i): p["page"] for i, p in enumerate(parts, 1) if p["page"]}:
         context["pages"] = pages
+        if continuation := [i for i, p in enumerate(parts, 1) if p.get("continuation")]:
+            context["figure_continuations"] = continuation
         context["partial_passages"] = [i for i, p in enumerate(parts, 1) if p.get("partial")]
         reviewed = [i for i, p in enumerate(parts, 1) if p.get("reviewed")]
         if reviewed:
@@ -891,6 +992,8 @@ def refresh_review_evidence(evidence, missing):
 
 async def generate_answer(request, usage):
     evidence = await passages(request, usage)
+    if evidence.contents is not None:
+        return evidence.contents
     parts = evidence.parts
     context = {"history": [turn.model_dump(exclude={"citations"}) for turn in request.history],
                "question": request.question}
@@ -898,7 +1001,8 @@ async def generate_answer(request, usage):
     if requested_pages := explicit_pages(request.question):
         context["requested_pages"] = sorted(requested_pages)
         context["excerpt_options"] = excerpt_options(parts, [i for i, p in enumerate(parts, 1)
-                                                              if p["page"] in requested_pages], [request.question])
+                                                              if p["page"] in requested_pages or p.get("continuation")],
+                                                     [request.question])
     if not evidence.review_language:
         anchors = prior_evidence(request, parts)
         if anchors:
@@ -906,6 +1010,13 @@ async def generate_answer(request, usage):
     adaptive = supplementary_allowed(request, evidence)
     guidance = INSTRUCTIONS + (REVIEW_INSTRUCTIONS if evidence.review_language else QUESTION_INSTRUCTIONS)
     guidance += ADAPTIVE_INSTRUCTIONS if adaptive else "\n" + SOURCE_ONLY
+    if any(p.get("figure_match") for p in parts):
+        guidance += (
+            '\nFor a figure, prefer numeric excerpt IDs to copying quotes. Use the exact format '
+            '{"answer":"brief explanation","citations":[{"passage":P,"excerpt":E}]}. Replace P and E with integers. '
+            'Choose actual one-based passage and excerpt numbers from excerpt_options. '
+            'Include the event, named component and condition. Cite a continuation only if needed.'
+        )
     if adaptive:
         guidance += "\nPut only the source-supported part in answer. The source citations apply to that part."
     if evidence.review_groups:
@@ -933,9 +1044,11 @@ async def generate_answer(request, usage):
                         response = verify(output, parts, context.get("excerpt_options"),
                                           request.language if adaptive else None)
                         if response["answer"]:
-                            await check_page_answer(model, request, parts, response, usage)
+                            await check_page_answer(model, request, parts, response, usage, retry=bool(attempt))
                             return response
                         if attempt or not request.history or not evidence.corpus:
+                            if attempt and anchors:
+                                return verified_excerpt_fallback(request, parts) or response
                             return response
                         anchors = prior_evidence(request, evidence.corpus)
                         if not anchors:
@@ -1025,7 +1138,7 @@ async def generate_answer(request, usage):
                                 "and any necessary value or condition. Add a second source quote if needed. "
                                 "Distinguish examples and ask for clarification when the question is underspecified."
                             )
-                        if attempt >= 1:
+                        if attempt >= (2 if any(p.get("figure_match") for p in parts) else 1):
                             if fallback := verified_excerpt_fallback(request, parts):
                                 return fallback
                             raise HTTPException(422, "Unverified response") from error

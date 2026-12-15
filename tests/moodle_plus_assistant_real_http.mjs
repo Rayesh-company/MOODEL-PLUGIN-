@@ -5,6 +5,11 @@ import { login } from './fixtures/moodle_login.mjs';
 
 const [profile = 'electronics', origin = 'http://127.0.0.1:18880', username = 'student.a', activityId] = process.argv.slice(2);
 const configs = {
+  contents: {
+    cmid: 165,
+    questions: ['موضوعات اصلی جزوه را به ترتیب و با شمارهٔ صفحه فهرست کن.',
+                'در صفحه ۴، در مدار شکل ۲٫۱۱۹، وقتی ورودی به ۲۰ ولت می‌رسد چه اتفاقی می‌افتد؟'],
+  },
   electronics: {
     cmid: 165,
     questions: [
@@ -106,6 +111,18 @@ for (const question of questions) {
   console.log(JSON.stringify(result));
   results.push(result);
 }
+if (profile === 'contents') {
+  const [outline, followup] = results;
+  assert.deepEqual([...outline.answer.matchAll(/صفحه (\d+) —/gu)].map(match => Number(match[1])),
+    [1, 2, 5, 8, 14, 23, 23, 24, 24, 26, 30, 31, 38, 39, 41, 45, 47, 49, 51, 54, 54, 55, 57, 64, 68, 76, 79, 85, 91, 96, 99]);
+  assert.equal(outline.citations.length, 31);
+  assert.ok(outline.citations.every(({ quote }) => outline.answer.includes(quote)));
+  assert.match(outline.citations.at(-1).quote, /4\.11 PNP TRANSISTORS/);
+  assert.ok(followup.citations.some(({ quote }) => /Z2.*turn on/i.test(quote)));
+  assert.match(followup.answer, /Z[۲2]/i);
+  assert.match(followup.answer.normalize("NFD").replace(/\p{M}/gu, ""), /روشن|هدایت|فعال|وارد حالت زنر|شکست/);
+  process.exit(0);
+}
 if (profile === 'scan_unreviewed') {
   assert.match(results[0].answer, /اسکن تصویری/);
   assert.equal(results[0].citations.length, 0);
@@ -144,7 +161,7 @@ assert.equal(results[0].citations.length, 5, 'Review covers all five groups with
 assert.doesNotMatch(results[0].answer, /پوشش داده نشد/);
 if (profile === 'electronics') {
   const followup = results[1];
-  assert.match(followup.answer.normalize('NFKD').replace(/\p{M}/gu, ''), /[زذ]نر/);
+  assert.match(followup.answer.normalize('NFKD').replace(/\p{M}/gu, ''), /[زذ]ی?نر/);
   assert.match(followup.answer, /ولتاژ|جریان|بار/);
   assert.ok(followup.citations.length && followup.citations.some(({ quote }) =>
     /Zener|load resistance|output voltage/i.test(quote)));
