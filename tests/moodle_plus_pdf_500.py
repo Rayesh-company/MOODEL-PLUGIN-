@@ -71,12 +71,15 @@ async def stream_attachment(source):
             answer = await client.post("/moodle-internal/assistant/ask", json=question)
             out_of_range = await client.post("/moodle-internal/assistant/ask",
                                              json={**question, "question": "موضوع متن در صفحه ۵۰۱ چیست؟"})
+            range_outside = await client.post("/moodle-internal/assistant/ask",
+                                              json={**question, "question": "موضوع صفحات ۴۹۹ تا ۵۰۱ چیست؟"})
         assert answer.status_code == 200 and answer.json() == {
             "answer": "", "citations": [], "notice": "scan_needs_review", "usage": [],
         }
-        assert out_of_range.status_code == 200 and out_of_range.json() == {
-            "answer": "", "citations": [], "notice": "page_outside_pdf", "usage": [],
-        }
+        for invalid_page in (out_of_range, range_outside):
+            assert invalid_page.status_code == 200 and invalid_page.json() == {
+                "answer": "", "citations": [], "notice": "page_outside_pdf", "usage": [],
+            }
     return pdf.attachment_checkpoint(notebook, key, revision), attempt, seconds
 
 

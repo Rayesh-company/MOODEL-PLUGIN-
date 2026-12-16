@@ -21,6 +21,20 @@ from langchain_core.messages import AIMessage
 
 
 class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
+    def test_explicit_page_ranges_keep_other_numbers_out_of_scope(self):
+        samples = {
+            "Explain figure 2.119 at 20 V on pages 4–5": {4, 5},
+            "صفحات ۴ تا ۶ رو توضیح بده": {4, 5, 6},
+            "صفحهٔ ۵ را توضیح بده": {5},
+            "اشرح الصفحات ٤ إلى ٦": {4, 5, 6},
+            "What is the 20 V condition on page 4?": {4},
+            "page 4.12": set(),
+            "pages 1–99999": {1, 99999},
+        }
+        for question, wanted in samples.items():
+            with self.subTest(question=question):
+                self.assertEqual(retrieval.explicit_pages(question), wanted)
+
     def test_outline_intent_accepts_rephrasings_without_capturing_subject_questions(self):
         from api.moodle_assistant_outline import contents_language
 

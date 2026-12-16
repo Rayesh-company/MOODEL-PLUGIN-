@@ -288,8 +288,20 @@ def overview_passages(passages, max_results=MAX_RESULTS):
 
 
 def explicit_pages(question):
-    return {int(n) for n in re.findall(
-        r"(?<!\w)(?:صفحه[ٔ‌ی]*|الصفحة|page)\s*(\d{1,5})(?!\w)", question.translate(TRANSLATE), re.I) if int(n)}
+    references = re.finditer(
+        r"(?<!\w)(?:صفحه(?:[ٔ‌ی]*| ها(?:ی)?)|صفحات|الصفحات?|pages?)\s*(\d{1,5})"
+        r"(?:\s*(?:[-–—]|to|through|تا|إلی)\s*(\d{1,5}))?(?!\w|[.٫]\d)",
+        question.translate(TRANSLATE), re.I,
+    )
+    pages = set()
+    for reference in references:
+        first = int(reference[1])
+        last = int(reference[2]) if reference[2] else first
+        if first and last:
+            low, high = sorted((first, last))
+            # Keep oversized endpoints for validation without allocating the full range.
+            pages.update(range(low, high + 1) if high - low < 500 else (low, high))
+    return pages
 
 
 TABLE_REFERENCE = re.compile(
