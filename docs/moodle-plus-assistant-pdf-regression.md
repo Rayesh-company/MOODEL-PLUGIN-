@@ -214,6 +214,10 @@ These draft links describe geometry only. Rotated pages and unsupported shapes c
 
 ## Evidence during provider outages
 
+The same excerpt fallback applies when all generated review points fail format, citation or claim verification. The original PDF test injects an invalid draft and verifies that the response contains five located source excerpts and no generated prose. The unit tests also cover invented citations, incomplete verification and partial reviews with some accepted points.
+
+The original-prompt Gemma 2 2B replay reproduced the failed claim checks on the real PDF. Moodle's Assistant API returned five original excerpts after the two rejected review attempts. The later follow-up still failed validation, so this run verifies review recovery only.
+
 The real PDF regression requires five located review excerpts, including the Zener load condition and the common-collector impedance explanation. Reject a result that ends at a reference abbreviation. For the Persian follow-up, require the exact page 4 quote even when semantic ranking favors unrelated pages. The assistant unit suite also checks two points sharing a single passage and a changed source revision.
 
 The live quota replay produced excerpts from pages 1, 23, 38, 54 and 96. A separate replay supplied a prior Persian point and its original page 4 citation. The follow-up retained the 20 V quote. This verifies recovery with supplied history. The generated two-turn check still requires provider credit.

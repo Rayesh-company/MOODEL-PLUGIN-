@@ -1394,9 +1394,9 @@ async def generate_answer(request, usage):
                         reason = str(error) if isinstance(error, InvalidReview) else "invalid_format"
                         logger.info("Assistant review validation failed. Reason={} Attempt={}", reason, attempt + 1)
                         if attempt >= 2 or (attempt and (not context.get("excerpt_options") or not accepted)):
-                            if reason == "truncated" and not partial_review["citations"]:
-                                return review_excerpt_fallback(evidence)
-                            return partial_review
+                            if partial_review["citations"]:
+                                return partial_review
+                            return review_excerpt_fallback(evidence)
                         if isinstance(error, InvalidReview) and error.missing_groups:
                             context["missing_review_groups"] = error.missing_groups
                             if not attempt:

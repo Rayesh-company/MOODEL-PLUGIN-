@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("export", type=Path)
@@ -29,6 +29,7 @@ os.chdir(build)
 
 from api import moodle_assistant_api as assistant
 from api import moodle_assistant_retrieval as retrieval
+from langchain_core.messages import AIMessage
 from open_notebook.utils import moodle_pdf
 
 digest = "5e17de2c5e2b6c505ec6cd225ae3f7410b626ae1"
@@ -225,6 +226,14 @@ async def main():
     titles = "\n".join(r["quote"] for r in references if re.match(r"^\d+\.\d+ ", r["quote"]))
     assert hashlib.sha256(titles.encode()).hexdigest() == "ddd54d109d1f6c56434e2c8cdaa635c4e86c5f6d489fcbd2c7ab1f13a2774ede"
     assert not contents["usage"]
+    rejected_model = AsyncMock()
+    rejected_model.ainvoke.return_value = AIMessage(content="A review without citations.")
+    with patch.object(assistant, "provision_langchain_model", return_value=rejected_model):
+        failed_review = await assistant.ask(request.model_copy(update={
+            "question": "مهم‌ترین نکته‌های درس را برای مرور کوتاه خلاصه کن.", "history": [],
+        }))
+    assert failed_review["notice"] == "verified_excerpt_only" and not failed_review["answer"]
+    assert failed_review["citations"] == excerpts
     for question in ("لطفاً سرفصل‌های جزوه رو با شماره صفحه بنویس.",
                      "Could you list the main sections of the PDF with their page numbers?",
                      "اعرض عناوين الفصول في الملف مع أرقام الصفحات."):

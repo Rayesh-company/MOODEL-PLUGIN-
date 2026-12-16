@@ -432,7 +432,10 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
                 patch("api.moodle_assistant_api.provision_langchain_model", return_value=model):
             result = await ask(self.request)
         self.assertEqual(result["answer"], "")
-        self.assertEqual(result["citations"], [])
+        self.assertEqual(result["notice"], "verified_excerpt_only")
+        self.assertEqual(len(result["citations"]), 5)
+        for citation in result["citations"]:
+            self.assertIn(citation["quote"], source["pages"][citation["page"] - 1]["text"])
         self.assertEqual(len(result["usage"]), 4)
 
     @staticmethod
@@ -475,7 +478,10 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
                 patch("api.moodle_assistant_api.provision_langchain_model", return_value=model):
             result = await ask(self.request)
         self.assertEqual(result["answer"], "")
-        self.assertEqual(result["citations"], [])
+        self.assertEqual(result["notice"], "verified_excerpt_only")
+        self.assertEqual(len(result["citations"]), 5)
+        for citation in result["citations"]:
+            self.assertIn(citation["quote"], source["pages"][citation["page"] - 1]["text"])
         self.assertEqual(len(result["usage"]), 2)
 
     def review_source(self):
