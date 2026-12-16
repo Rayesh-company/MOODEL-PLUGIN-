@@ -207,11 +207,33 @@ CONTENTS = {
     "ar": ("اعرض الموضوعات الرئيسية بالترتيب مع أرقام الصفحات", "فهرس المحتويات", "الفهرس"),
 }
 
+CONTENTS_REQUESTS = {
+    "fa": re.compile(
+        r"(?:فهرست مطالب|(?:سر ?فصل|عنوان|موضوع)(?: ها(?:ی)?)?(?: اصلی)?)"
+        r"(?: (?:جزوه|کتاب|درس|فایل|پی دی اف))?(?: (?:را|رو))?"
+        r"(?: به ترتیب(?: صفحه| صفحات)?)?(?: (?:با|همراه با) شماره(?: های)? (?:صفحه|صفحات))?"
+        r"(?: (?:فهرست کن|بنویس|بده|نمایش بده|نشان بده))?"
+    ),
+    "en": re.compile(
+        r"(?:(?:could you|can you) )?(?:(?:show|give)(?: me)? |list )?(?:the )?"
+        r"(?:table of contents|outline|(?:main |major )?(?:topics|sections|headings))"
+        r"(?: (?:in|of|for) (?:this |the )?(?:pdf|document|handout|book|lesson))?"
+        r"(?: in (?:page )?order)?(?: with (?:their )?page numbers)?"
+    ),
+    "ar": re.compile(
+        r"(?:(?:اعرض|اذکر) )?(?:فهرس المحتویات|عناوین الفصول|الموضوعات الرئیسیة)"
+        r"(?: (?:فی|من) (?:الملف|الکتاب|الدرس))?(?: بالترتیب)?"
+        r"(?: (?:مع|حسب) (?:أرقام|ارقام) الصفحات)?"
+    ),
+}
+
 
 def contents_language(question):
-    query = " ".join(tokens(question)).removeprefix("لطفا ").removeprefix("please ")
-    return next((language for language, prompts in CONTENTS.items()
-                 if any(query == " ".join(tokens(prompt)) for prompt in prompts)), None)
+    query = " ".join(tokens(question)).removeprefix("لطفا ").removeprefix("please ").removeprefix("رجاء ")
+    for language, prompts in CONTENTS.items():
+        if any(query == " ".join(tokens(prompt)) for prompt in prompts) or CONTENTS_REQUESTS[language].fullmatch(query):
+            return language
+    return None
 
 
 SECTION = re.compile(r"^(\d{1,3}(?:[.٫]\d{1,3}){1,3})[.)]?\s+([^\W\d_].{2,110})$")

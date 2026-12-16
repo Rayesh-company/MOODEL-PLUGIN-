@@ -46,6 +46,8 @@ Run `tests/moodle_plus_source_embeddings.py <export>` against the pinned databas
 
 ## Contents and follow-up gates
 
+The outline route accepts whole-document phrasing in Persian, English and Arabic. The original electronics benchmark checks that three rephrasings return the same 31 citations with no model requests. Unit tests keep chapter-specific, topic-specific and combined outline-and-explanation requests on the question path.
+
 For a parser-only smoke test on a running Moodle pilot, run `node tests/moodle_plus_assistant_real_http.mjs outline_only <origin> <user> <activity-id>`. This exact outline request uses PDF headings and does not invoke chat or embeddings on the verified PDF path. Use a user who can read the attached PDF. Activity 165 opened for the fixture student, but its source resource 162 was hidden, so the assistant correctly withheld it. The teacher received all 31 citations on activity 165. On a restricted copy of the exact PDF, the fixture student received 31 citations in 816 ms and lost access to the excerpts after the copy was withdrawn.
 
 Use the electronics revision above. The Persian, English and Arabic built-in contents prompts must inspect the authorized page manifests before any similarity ranking. Keep original titles, their physical PDF pages and exact quotes. Distinguish excerpts from heading starts. Keep distinct sections on one page. Disclose unavailable pages, fallback excerpts and output sampling. Long answers are limited to 96 citations and 6,000 characters for replay in history. This does not certify every heading in arbitrary layouts.

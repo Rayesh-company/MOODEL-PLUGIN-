@@ -225,6 +225,11 @@ async def main():
     titles = "\n".join(r["quote"] for r in references if re.match(r"^\d+\.\d+ ", r["quote"]))
     assert hashlib.sha256(titles.encode()).hexdigest() == "ddd54d109d1f6c56434e2c8cdaa635c4e86c5f6d489fcbd2c7ab1f13a2774ede"
     assert not contents["usage"]
+    for question in ("لطفاً سرفصل‌های جزوه رو با شماره صفحه بنویس.",
+                     "Could you list the main sections of the PDF with their page numbers?",
+                     "اعرض عناوين الفصول في الملف مع أرقام الصفحات."):
+        outline = await assistant.ask(request.model_copy(update={"question": question}))
+        assert outline["citations"] == references and not outline["usage"]
 
     async def adverse(notebook, question, previous, texts, usage):
         return list(range(len(texts)))

@@ -21,6 +21,30 @@ from langchain_core.messages import AIMessage
 
 
 class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
+    def test_outline_intent_accepts_rephrasings_without_capturing_subject_questions(self):
+        from api.moodle_assistant_outline import contents_language
+
+        for language, question in (
+            ("fa", "لطفاً سرفصل‌های جزوه رو با شماره صفحه بنویس."),
+            ("fa", "عنوان‌های اصلی کتاب را همراه با شمارهٔ صفحات فهرست کن."),
+            ("fa", "فهرست مطالب جزوه به ترتیب صفحه"),
+            ("en", "Could you list the main sections of the PDF with their page numbers?"),
+            ("en", "Show me the outline of this handout in page order."),
+            ("ar", "اعرض عناوين الفصول في الملف مع أرقام الصفحات."),
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(contents_language(question), language)
+        for question in (
+            "سرفصل‌های جزوه درباره تنظیم‌کننده زنری رو با شماره صفحه بنویس.",
+            "سرفصل های فصل ۴ را بنویس.",
+            "فهرست مطالب را نشان بده و شکل ۲٫۱۱۹ را توضیح بده.",
+            "List the topics about biasing with page numbers.",
+            "List the main sections of chapter 4 with page numbers.",
+            "اعرض عناوين الفصل الرابع مع أرقام الصفحات",
+        ):
+            with self.subTest(question=question):
+                self.assertIsNone(contents_language(question))
+
     async def test_contents_uses_heading_pages_instead_of_top_hits(self):
         source = self.review_source()
         for i, page in enumerate(source["pages"]):
@@ -31,6 +55,7 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": source}), \
                 patch.object(retrieval, "semantic_scores", side_effect=AssertionError("search")):
             for question in ("موضوعات اصلی جزوه را به ترتیب و با شمارهٔ صفحه فهرست کن.",
+                             "لطفاً سرفصل‌های جزوه رو با شماره صفحه بنویس.",
                              "List the main topics in order with page numbers.",
                              "اعرض الموضوعات الرئيسية بالترتيب مع أرقام الصفحات."):
                 self.request.question = question
