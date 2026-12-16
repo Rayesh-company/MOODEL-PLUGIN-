@@ -49,9 +49,9 @@
 
 ## انتشار آزمون با Rayesh Core
 
-در نصب یکپارچه، پوشهٔ `plugins/local/rayeshcore` را به عنوان افزونهٔ جداگانه در `public/local/rayeshcore` مودل مستقر کنید. استاد از استودیوی رایش منبع را ثبت می‌کند و پیش‌نویس آزمون را در کتابخانه بررسی می‌کند. بازبین نسخهٔ مشخص را تأیید می‌کند. کاربر دارای مجوز انتشار بخش درس، بانک سؤال، مخاطب و شیوهٔ نمره‌دهی را تعیین می‌کند. سامانه ابتدا آزمون را به صورت پنهان در مودل می‌سازد و پس از بررسی دوبارهٔ مجوزها و تنظیمات آن را نمایش می‌دهد.
+در نصب یکپارچه، `local_rayeshcore` را در مسیر جداگانهٔ `public/local/rayeshcore` نصب کنید. استاد از استودیوی رایش منبع را ثبت می‌کند و پیش‌نویس آزمون را در کتابخانه بررسی می‌کند. بازبین نسخهٔ مشخص را تأیید می‌کند. کاربر دارای مجوز انتشار بخش درس، بانک سؤال، مخاطب و شیوهٔ نمره‌دهی را تعیین می‌کند. سامانه ابتدا آزمون را به صورت پنهان در مودل می‌سازد و پس از بررسی دوبارهٔ مجوزها و تنظیمات آن را نمایش می‌دهد.
 
-در نصب دارای Core، آزمون‌های پیشین از کتابخانهٔ رایش و گزارش‌ها از خود آزمون یا کارنامهٔ مودل در دسترس کاربران مجاز قرار می‌گیرند. مراحل نصب و استفادهٔ زیر مربوط به حالت مستقل آزمون‌ساز است. برای راه‌اندازی پردازش محلی و بازآزمایی، [راهنمای آزمون و حفظ سوابق](docs/qualification/README.md) را ببینید.
+در نصب دارای Core، آزمون‌های پیشین از کتابخانهٔ رایش و گزارش‌ها از خود آزمون یا کارنامهٔ مودل در دسترس کاربران مجاز قرار می‌گیرند. برای راه‌اندازی پردازش محلی و بازآزمایی، [راهنمای آزمون و حفظ سوابق](docs/qualification/README.md) را ببینید.
 
 ---
 
@@ -99,13 +99,40 @@ public/local/aiquizgen/
 
 حداقل نسخهٔ ثبت‌شده برای نصب، Moodle 5.3.0 است. محیط آزمون Rayesh بر پایهٔ Moodle 5.3.1 است. [راهنمای آزمون و حفظ سوابق](docs/qualification/README.md)
 
-### ۱. نصب افزونه در مودل
-پوشه افزونه را در مسیر `local/aiquizgen` مودل کلون یا مستقر نمایید:
+### ۱. بسته‌بندی افزونه‌ها از یک کامیت
+
+از کامیتی که برای استقرار تأیید کرده‌اید یک پوشهٔ آمادهٔ نصب بسازید. این دستورها از داخل مخزن اجرا می‌شوند و فایل‌های هر افزونه را در مسیر مقصد آن زیر `public/` قرار می‌دهند.
+
 ```bash
-git clone https://github.com/Rayesh-company/MOODEL-PLUGIN-.git /path/outside-webroot/rayesh
-mkdir -p public/local/aiquizgen
-git -C /path/outside-webroot/rayesh archive HEAD amd classes db lang templates lib.php publish.php settings.php version.php view.php | tar -xf - -C public/local/aiquizgen
+set -euo pipefail
+ref=$(git rev-parse --verify HEAD)
+stage=$(mktemp -d)
+mkdir -p "$stage/public/local/aiquizgen"
+git archive "$ref" ':(glob)*.php' amd classes cli db lang study templates |
+  tar -xf - -C "$stage/public/local/aiquizgen"
+
+archive_plugin() {
+  local source=$1 destination=$2
+  mkdir -p "$stage/public/$destination"
+  git archive "$ref:$source" -- . ':(exclude)tests' |
+    tar -xf - -C "$stage/public/$destination"
+}
+
+archive_plugin plugins/local/rayeshcore local/rayeshcore
+archive_plugin plugins/mod/mpassistant mod/mpassistant
+archive_plugin plugins/mod/rayeshassistant mod/rayeshassistant
+archive_plugin plugins/quizaccess/mpsolutions mod/quiz/accessrule/mpsolutions
+printf '%s\n' "$ref" > "$stage/REVISION"
+
+test -f "$stage/public/local/aiquizgen/moodleplus.php"
+test -f "$stage/public/local/rayeshcore/studio.php"
+test -f "$stage/public/mod/mpassistant/view.php"
+test -f "$stage/public/mod/rayeshassistant/view.php"
+test -f "$stage/public/mod/quiz/accessrule/mpsolutions/version.php"
+printf 'Prepared %s at %s\n' "$ref" "$stage"
 ```
+
+پوشه‌های افزونهٔ موردنیاز را از این بسته در مسیرهای متناظر نصب کنید. در نصب مستقل آزمون‌ساز، `local/aiquizgen` کافی است. در نصب کامل، هر پنج پوشه از همان کامیت روی سرور قرار می‌گیرند. در ارتقای یک سایت موجود، ابتدا از پایگاه داده و `moodledata` پشتیبان بگیرید.
 
 ### ۲. ارتقای دیتابیس و پاکسازی کش
 دستورات زیر را در ریشه مودل اجرا کنید:
@@ -120,6 +147,8 @@ php admin/cli/purge_caches.php
 - انتخاب یک مسیر هوش مصنوعی از `avalai` و `mastra_hybrid`
 - تنظیم نشانی HTTPS و اعتبارنامه برای مسیر مستقیم انتخاب‌شده
 - حداکثر سوالات قابل تولید
+
+برای Moodle Plus، شناسهٔ واقعی درس مقصد را در تنظیمات فعال کنید و [Gateway و Open Notebook](gateway/README.md) را برای همان شناسه راه بیندازید. درس‌ها، فایل‌های درس و ثبت‌نام‌ها از طریق پشتیبان Moodle و تنظیم نقش‌ها منتقل می‌شوند. داده‌های دفترچه و خروجی‌های Open Notebook در فضای ذخیره‌سازی پشتهٔ همان درس نگه‌داری می‌شوند. پس از انتقال، دسترسی به درس و فایل‌های منتشرشده را با حساب‌های مقصد بررسی کنید.
 
 ### ۴. استفاده در کلاس درس
 با نام کاربری استاد وارد هر کلاسی شوید:
