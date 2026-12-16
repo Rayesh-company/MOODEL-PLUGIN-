@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -19,6 +20,15 @@ SHA = "5e17de2c5e2b6c505ec6cd225ae3f7410b626ae1"
 FOLLOW = "تنظیم‌کنندهٔ زنری رو بیشتر توضیح بده"
 REVIEW = "مهم‌ترین نکته‌های درس را برای مرور کوتاه خلاصه کن."
 OUTLINE = "موضوعات اصلی جزوه را به ترتیب و با شمارهٔ صفحه فهرست کن."
+
+
+def explains_threshold(follow):
+    """The incident review needs the operating condition and its source, beyond a generic range."""
+    return bool(re.search(r"VL\s*(?:=|(?:برابر|مساوی)\s+(?:با\s+)?)\s*VZ", follow["answer"])
+                and re.search("حداقل|کمینه|کمترین", follow["answer"])
+                and any("minimum load resistance" in c["quote"] and "VL = VZ" in c["quote"]
+                        for c in follow["citations"])
+                and all("amplifier" not in c["quote"].lower() for c in follow["citations"]))
 
 
 def guard(event, args):
@@ -132,7 +142,6 @@ class LocalChat:
                         options[str(len(options)+1)] = (int(n), text)
             if options and context.get("requested_pages"):
                 # Give the small model complete clauses with the requested numeric conditions.
-                import re
                 def numbers(value):
                     return set(re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])", value.translate(api.TRANSLATE)))
                 terms = numbers(context["question"]) - {str(n) for n in context["requested_pages"]}
@@ -202,7 +211,7 @@ class LocalChat:
         if self.calls > 14:
             raise RuntimeError("Exceeded the local replay budget")
         spec = schema.model_json_schema()
-        if "review_excerpts" in context:
+        if "review_excerpts" in context or "followup_excerpts" in context:
             spec = "json"
         inputs = [{"role": "system" if m.type == "system" else "user", "content": m.content} for m in messages]
         convert = None
@@ -243,7 +252,6 @@ class LocalChat:
 
 async def replay(api, request, original_pages):
     import httpx
-    import re
     async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{PORT}", trust_env=False,
                                  timeout=58, follow_redirects=False) as client:
         tags = (await client.get("/api/tags")).json()["models"]
@@ -303,6 +311,8 @@ async def replay(api, request, original_pages):
                                any(c["page"] == 4 and "Z2" in c["quote"] and "turn on" in c["quote"]
                                    and "20 V" in c["quote"] for c in figure["citations"])),
             }
+            if MODEL == "gemma2:9b" and "--compact" not in sys.argv:
+                checks["threshold"] = explains_threshold(follow)
             print("local checks", checks, "chat calls", chat.calls,
                   "tokens", chat.prompt_tokens, chat.output_tokens, flush=True)
             if not all(checks.values()):

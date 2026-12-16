@@ -6,7 +6,7 @@ import sys
 from urllib.parse import parse_qs, urlparse
 
 
-from moodle_plus_assistant_gemma2 import FOLLOW, OUTLINE, REVIEW
+from moodle_plus_assistant_gemma2 import FOLLOW, OUTLINE, REVIEW, explains_threshold
 
 FIGURE = "در صفحه ۴، در مدار شکل ۲٫۱۱۹، وقتی ورودی به ۲۰ ولت می‌رسد چه اتفاقی می‌افتد؟"
 
@@ -57,6 +57,7 @@ def check(files):
     assert all(re.search(r"[آ-ی]", p) and not re.search(r"[\u3400-\u9fff]", p) for p in points)
     assert re.search("زی?نر", follow["answer"]) and re.search("بار|ولتاژ|جریان", follow["answer"])
     assert follow["answer"].strip() not in review["answer"]
+    assert explains_threshold(follow), "Missing the minimum load condition or its evidence"
     assert {c["quote"] for c in follow["citations"]} - {c["quote"] for c in review["citations"]}
     event(figure)
     expected = [1, 2, 5, 8, 14, 23, 23, 24, 24, 26, 30, 31, 38, 39, 41, 45, 47, 49,

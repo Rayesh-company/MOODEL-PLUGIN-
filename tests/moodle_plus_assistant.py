@@ -443,14 +443,63 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         request = Request(notebook="notebook:book", question="ولتاژ را توضیح بده", history=[previous],
                           documents=[{"key": "file:1", "revision": "a" * 40, "kind": "prepared_pdf"}])
         options = {"3": [old, new], "4": [old]}
-        payload, reduced = focused_followup_payload(request, {"excerpt_options": options}, [])
+        parts = [dict(key="file:1", page=8, paragraph=1, text=old)] * 4
+        parts[2] = dict(parts[2], text=old + " " + new)
+        context = {"excerpt_options": options, "prior_cited_passages": [3, 4]}
+        payload, reduced = focused_followup_payload(request, context, [], parts)
         self.assertEqual(reduced, {"3": [new]})
         self.assertNotIn(old, payload[-1].content)
-        parts = [dict(key="file:1", page=8, paragraph=1, text=old + " " + new)] * 4
         draft = '{"answer":"پاسخ","citations":[{"passage":3,"excerpt":1}]}'
         self.assertEqual(verify(draft, parts, reduced)["citations"][0]["quote"], new)
         self.assertEqual(verify(draft, parts, options)["citations"][0]["quote"], old)
-        self.assertEqual(focused_followup_payload(request, {"excerpt_options": {"3": [old]}}, []), ([], None))
+        parts[2] = parts[3]
+        self.assertEqual(focused_followup_payload(request, context, [], parts), ([], None))
+
+    def test_shared_compound_suffix_does_not_match_unrelated_review_points(self):
+        from api.moodle_assistant_api import followup_terms
+        terms = followup_terms("تنظیم‌کنندهٔ زنری رو بیشتر توضیح بده")
+        self.assertIn("زنر", terms & followup_terms("دیود زنر خاموش است"))
+        self.assertFalse(terms & followup_terms("تقویت‌کننده الکترونیکی"))
+
+    def test_followup_binds_sentences_to_their_own_excerpts(self):
+        from api.moodle_assistant_api import paired_followup_output, UnverifiedQuestion
+        choices = {"4": ["First source.", "Second source."]}
+        parts = [dict(key="file:1", page=2, paragraph=1, text="First source. Second source.")] * 4
+        for raw, expected in [('{"2":"دوم.","1":"اول."}', choices["4"]),
+                              ('{"1":"","2":"دوم."}', ["Second source."])]:
+            answer = verify(paired_followup_output(raw, choices), parts, choices)
+            self.assertEqual([c["quote"] for c in answer["citations"]], expected)
+        with self.assertRaises(UnverifiedQuestion):
+            paired_followup_output('{"3":"سوم."}', choices)
+
+    def test_followup_relation_requires_a_unique_original_excerpt(self):
+        from api.moodle_assistant_api import complete_followup_relations, UnverifiedQuestion
+        quote = "At the minimum resistance the voltage satisfies VL = VZ."
+        parts = [dict(key="file:1", page=1, paragraph=1, text=quote, locations=[(0, len(quote), [1,2,3,4])])]
+        result = {"answer": "در این حالت VL=VZ است.", "citations": [{"quote": "Voltage range."}]}
+        for choices in [{}, {"1": [quote, quote]}]:
+            with self.assertRaises(UnverifiedQuestion):
+                complete_followup_relations(result, parts, choices)
+        for _ in range(2):
+            complete_followup_relations(result, parts, {"1": [quote]})
+        self.assertEqual(len(result["citations"]), 2)
+        self.assertEqual(result["citations"][1]["quote"], quote)
+        self.assertTrue(result["citations"][1]["lineBoxes"])
+        verbal = {"answer": "ولتاژ بار (VL) باید برابر با VZ باشد.", "citations": []}
+        complete_followup_relations(verbal, parts, {"1": [quote]})
+        self.assertEqual(verbal["citations"][0]["quote"], quote)
+
+    def test_followup_filters_before_ranking_new_explanations(self):
+        from api.moodle_assistant_api import excerpt_options
+        used = {f"Current falls when the load resistance increases in circuit {n}." for n in range(3)}
+        method = "Determine the minimum value by equating the two voltages."
+        fragment = "The maximum working value can be found using Eq."
+        tail = "(3.14) will ensure the required voltage across the load."
+        long_sentence = "Only under this condition " + "the value is fixed " * 20 + "for all inputs."
+        parts = [{"text": " ".join([*sorted(used), method, fragment, tail, long_sentence])}]
+        focus = sorted(used)
+        self.assertNotIn(method, excerpt_options(parts, [1], focus)["1"])
+        self.assertEqual(excerpt_options(parts, [1], focus, fresh_prose=used), {"1": [method]})
 
     async def test_followup_requires_support_in_the_returned_quotes(self):
         from api.moodle_assistant_api import check_translated_followup, UnverifiedQuestion
@@ -774,6 +823,17 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(exact_source_quote("۷۵۸۰", "۰/۷۵۸۰"))
         self.assertEqual(exact_source_quote("−6.13 V", text), "−6.13 V")
 
+    async def test_negligible_cannot_be_translated_as_comparable(self):
+        from api.moodle_assistant_api import check_page_answer, UnverifiedQuestion
+        text = "The change is sufficiently small compared to the reference value."
+        request = self.request.model_copy(update={"question": "On page 6 in Fig. 3.2 what happens?"})
+        parts = [{"page": 6, "text": text, "figure_match": True}]
+        response = {"answer": "تغییر با مقدار مرجع قابل مقایسه است.", "citations": [{"page": 6, "quote": text}]}
+        model = AsyncMock()
+        with self.assertRaisesRegex(UnverifiedQuestion, "inverted_comparison"):
+            await check_page_answer(model, request, parts, response, [])
+        model.ainvoke.assert_not_awaited()
+
     async def test_diagram_labels_cannot_support_a_component_action(self):
         from api.moodle_assistant_api import check_page_answer, excerpt_options, UnverifiedQuestion
         labels = "Q3 Q4 0 t vo + - 8 V 0 (a) V 0 0 T 8 V Q3 Q4 4 kΩ V"
@@ -1002,6 +1062,32 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         refs = [dict(key="file:3", page=7, paragraph=1, quote=parts[0]["text"][-42:])]
         complete_figure_citations(parts, refs, 5)
         self.assertEqual(len(refs), 1)
+
+    async def test_wrong_figure_case_requires_unique_same_paragraph_evidence(self):
+        from api.moodle_assistant_api import check_page_answer, UnverifiedQuestion
+        lead = "At 1 V the input and output are the same."
+        condition = "The output follows the input until it reaches 8 V."
+        action = "D3 starts conducting while D4 is in a"
+        parts = [dict(key="file:3", page=7, paragraph=1, figure_match=True, text=lead),
+                 dict(key="file:3", page=7, paragraph=1, figure_match=True, text=f"{condition} {action}"),
+                 dict(key="file:3", page=8, paragraph=1, continuation=True, text="region with a very low resistance.")]
+        self.request.question = "What happens at 8 V on page 7 in figure 3.14?"
+        draft = json.dumps({"answer": "At 8 V D3 conducts and D4 has low resistance.",
+                            "citations": [{"passage": 1, "quote": lead}]})
+        model = AsyncMock()
+        model.ainvoke.return_value = AIMessage(content='{"status":"supported"}')
+        for other in (dict(parts[1], key="file:4"), dict(parts[1], paragraph=2)):
+            with self.assertRaises(UnverifiedQuestion):
+                await check_page_answer(model, self.request, [parts[0], other, parts[2]], verify(draft, parts), [])
+        competing = dict(parts[1], text=f"{condition} D4 starts conducting while D3 is in a")
+        with self.assertRaises(UnverifiedQuestion):
+            await check_page_answer(model, self.request, [*parts, competing], verify(draft, parts), [])
+        model.ainvoke.assert_not_awaited()
+        result = verify(draft, parts)
+        await check_page_answer(model, self.request, parts, result, [])
+        self.assertEqual(result["citations"][0]["quote"], parts[1]["text"])
+        self.assertEqual(len(result["citations"]), 2)
+        model.ainvoke.assert_awaited_once()
 
     async def test_overlapping_figure_sentences_keep_the_threshold_and_continuation(self):
         from api.moodle_assistant_api import check_page_answer

@@ -51,6 +51,18 @@ The original prompts on 9B produced only four review points and answered two que
 
 ## Moodle learner path
 
+### Follow-up acceptance
+
+Run the shared prompts on Gemma 2 9B for this gate. The original one-sentence answer about a resistance range fails. The answer must say how to find the minimum load resistance, relate VL to VZ by equality, and link the original sentence that gives the condition. The check accepts the equals sign and Persian expressions of equality. Reject amplifier evidence on this follow-up. For the figure, check the direction of any comparison as well as the switching event. A small resistance relative to the series resistor must not be described as comparable to it.
+
+On 16 December 2026 the revised student replay passed all four conversations. The five-point review used five citations, the regulator follow-up used two on PDF page 1, and the 20 V event used pages 4 and 5. Each of three fresh threads returned 31 ordered headings and the same switching event. All 108 citation links opened before withdrawal and withheld the source after withdrawal. The run used 12 local calls, 15,671 input tokens and 704 output tokens. These totals describe the final replay only.
+
+The old excerpt selector ranked equations and previously used text before removing them. This discarded a useful condition. Filter before ranking, exclude fragments of long sentences, and bind paired explanations to their numbered excerpts. In Persian, matching only the generic suffix in تنظیم‌کننده and تقویت‌کننده must never select an unrelated review point.
+
+The separate standalone figure test exposed a different failure. The generated event was correct but the selected excerpt described the earlier 10 V case. When a figure has a continuation and the citation lacks named components, require a unique candidate with all components and the exact requested values in the same source, page and paragraph. Submit it with its continuation to the answer verifier. The direct shared-prompt replay then passed all six checks with 6 local calls, 6,375 input tokens and 495 output tokens.
+
+### Setup
+
 Load the pilot's existing local database and API password settings. Supply a disposable test notebook ID as `$book`. Use a separate test ingress with the same Moodle site and gateway secrets. Point its course API to `http://127.0.0.1:19436`. Start the isolated server in its own shell.
 
 ```powershell
