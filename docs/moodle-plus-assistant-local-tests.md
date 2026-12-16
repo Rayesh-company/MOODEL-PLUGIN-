@@ -1,0 +1,71 @@
+# Local model qualification on 16 December 2026
+
+Use the local model for routine regression. The test process substitutes the chat and embedding providers for its own lifetime. It does not update the platform registry or the stored notebook embeddings. The script refuses non-loopback Python socket connections. Use only a local Docker context and a dedicated local Ollama server with cloud features disabled.
+
+## Setup
+
+1. Use the incident PDF from the Moodle fixture and the current patched export. Run from the repository root with the Open Notebook Python environment. Keep the model directory, cache, output files and credentials outside the repository.
+2. Start Ollama on `127.0.0.1:19434` with `OLLAMA_NO_CLOUD=1` and locally installed `gemma2:9b`. The measured run used Ollama 0.11.8 and model digest `ff02c3702f322b9e075e9568332d96c0a7028002f1a5a056e0a6784320a4db0b`. The smaller 2B variant mixed languages and failed quality checks.
+3. Use a separate Python environment with sentence-transformers 6.3.0, transformers 5.27.1 and torch 2.10.0 for the local EmbeddingGemma 2 directory. The test verifies the weight hash. Set the four shell variables below to the export, encoder Python executable, model directory and a private writable cache directory.
+
+```powershell
+$test = "tests/moodle_plus_assistant_gemma2.py"
+$inputs = @($export, $encoderPython, $encoderModel, $cache)
+python $test @inputs --prepare
+python $test @inputs --9b --compact
+```
+
+Preparation checks all 100 pages and ranks the standalone Persian follow-up. Require pages 1 and 4 in the first five results. A new index took 122 seconds for 201 distinct passages. A cached check including encoder startup took 15 seconds. The cache holds vectors keyed by passage content. Use a fresh cache when changing the encoder or preprocessing.
+
+The compact test selects complete sentences, supplies numbered evidence choices, omits already quoted text when new evidence is available and asks for a separate judgment for each review point. The test includes a small electronics glossary. Check the translations and conditions manually as well as running the assertions. Omit `--compact` to compare the original prompts with the same local model.
+
+| Local 9B run | Calls | Input tokens | Output tokens | Review | Follow-up | Figure |
+|---|---:|---:|---:|---:|---:|---:|
+| Original prompts | 10 | 30,015 | 1,299 | 54.09 s | 17.30 s | 3.05 s |
+| Compact prompts | 5 | 4,403 | 433 | 10.77 s | 2.70 s | 3.48 s |
+| Compact repeat | 5 | 4,403 | 433 | 10.19 s | 2.55 s | 3.34 s |
+
+The original prompts on 9B produced only four review points and answered two questions in English. The compact replay passed the five-point review, terminology, new follow-up evidence and figure checks. The measured reduction applies to this test adapter. It does not predict production billing or establish the quality of another provider.
+
+## Moodle learner path
+
+Load the pilot's existing local database and API password settings. Supply a disposable test notebook ID as `$book`. Use a separate test ingress with the same Moodle site and gateway secrets. Point its course API to `http://127.0.0.1:19436`. Start the isolated server in its own shell.
+
+```powershell
+python $test @inputs --9b --compact --serve $book
+```
+
+The service mounts the Assistant and PDF routers under the normal authentication middleware. It limits answer generation to the chosen notebook and the exact attachment revision. It stops after 15 minutes or when the printed stop file is created. The replay budget is 14 local generation and verification requests per process.
+
+In another PowerShell 7 shell, use the same notebook ID, a private output directory and the fixture student credentials. The [real PDF fixture instructions](moodle-plus-assistant-pdf-regression.md) explain the required site and user setup. Only use this fixture on the local test site.
+
+```powershell
+$tag = "assistant-bench-$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
+$container = "moodleplus-entry-web"
+$fixture = "/tmp/$tag.php"
+docker cp tests/fixtures/moodle_assistant_real_pdf.php "${container}:$fixture"
+if ($LASTEXITCODE) { throw "Fixture copy failed" }
+$seed = docker exec $container php $fixture seed $tag $book electronics | ConvertFrom-Json
+if ($LASTEXITCODE -or !$seed.cmid) { throw "Fixture setup failed" }
+$activity = $seed.cmid
+$http = "tests/moodle_plus_assistant_real_http.mjs"
+$site = "http://127.0.0.1:18880"
+node $http electronics $site student.a $activity > "$cache/lesson.ndjson"
+if ($LASTEXITCODE) { throw "Electronics conversation failed" }
+foreach ($i in 1..3) {
+    node $http contents $site student.a $activity > "$cache/outline$i.ndjson"
+    if ($LASTEXITCODE) { throw "Outline conversation failed" }
+}
+python tests/moodle_plus_assistant_replay_check.py "$cache/lesson.ndjson" "$cache/outline1.ndjson" "$cache/outline2.ndjson" "$cache/outline3.ndjson"
+if ($LASTEXITCODE) { throw "Saved answer checks failed" }
+Get-Content "$cache/lesson.ndjson", "$cache/outline1.ndjson", "$cache/outline2.ndjson", "$cache/outline3.ndjson" | Set-Content "$cache/all.ndjson" -Encoding utf8
+docker exec $container php $fixture revoke $tag
+if ($LASTEXITCODE) { throw "Withdrawal failed" }
+node $http revoked $site student.a "$cache/all.ndjson"
+if ($LASTEXITCODE) { throw "Citation access check failed" }
+docker exec $container php $fixture clean $tag
+```
+
+The Python replay checker reads the saved results with no model requests. It checks thread separation, activity, question order, turn numbers, citation ordinals, all 31 heading pages and the original Zener questions. A claim about Z1 must include evidence of conduction from the continuation. The server independently checks original page text and the presence of citation coordinates.
+
+Combine the four NDJSON files, withdraw the tagged fixture source with `revoke`, run the HTTP test's `revoked` profile against the combined file, then use `clean` for the same tag. Check that the original activity remains visible. In each of two runs all 108 citation links opened before withdrawal and withheld excerpts afterwards. Each run of four conversations used 11 local calls. The figure answer still included an English phrase in one Persian response. These local runs leave the separate hosted-model check open.

@@ -1,5 +1,7 @@
 # PDF extraction and Moodle Assistant regression plan
 
+Use the [local Gemma 2 test instructions](moodle-plus-assistant-local-tests.md) for a repeatable learner replay without paid API requests.
+
 This plan covers shared PDF preparation, source revision checks, indexing, assistant answers and student citations. Use the same binaries and model settings for comparable cold and warm runs. The localhost pilot uses protected streaming for teacher and student attachments up to 100 MiB and 500 pages, subject to the site's request limits.
 
 ## Fixed real inputs
