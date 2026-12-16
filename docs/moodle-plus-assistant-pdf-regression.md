@@ -195,6 +195,8 @@ On the local test machine, the priority range finished in 1.11 seconds, the 33 M
 
 The 200-page streaming test also injects a temporary first-page parser error. The initial upload must return HTTP 503 and stay absent from Assistant readiness. On retry it must return HTTP 200 and extract only the failed range. The Assistant attachment cache uses a new identity so an older incomplete manifest cannot appear ready. Previously successful ranges remain reusable.
 
+After loading the retry fix in the local pilot, the actual gateway and API prepared the 33,148,503-byte fixture in 18.78 seconds. The readiness check returned the file for the matching notebook and an empty result for a different notebook. A separate Moodle teacher replay on the original electronics activity opened all 31 citations in 859 milliseconds. The replay used the deterministic outline request.
+
 * Pages with locations rose from 417 to 468 out of 468 pages with native text. A separate comparison found no changes to digits or arithmetic operators. This measures location coverage, not transcription accuracy.
 * On the local pilot machine, the priority range took 1.28 seconds. Full extraction took another 19.58 seconds in one attempt. A cached read took 0.22 seconds.
 * On the 94-page Persian fixture, 40 fresh worker runs gave p95 first-page time of 0.313 seconds and p95 full extraction time of 0.750 seconds.
