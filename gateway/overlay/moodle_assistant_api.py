@@ -691,9 +691,28 @@ def substitution_answer(request, corpus):
     return {"answer": answer[request.language], "citations": refs}
 
 
+def diagram_labels_only(text):
+    """Detect long runs of isolated diagram symbols without explanatory prose."""
+    fields = tokens(text)
+    if len(fields) < 10 or re.search(r"[\w)]\s*=\s*[-+−(]?\s*\w", text):
+        return False
+    labels = sum(len(t) <= 2 or t.isdecimal() or bool(re.fullmatch(r"[a-z]{1,3}\d+", t))
+                 for t in fields)
+    return labels >= len(fields) - 1 and sum(t.isdecimal() for t in fields) >= 3
+
+
+def figure_numbers(text):
+    """Match complete signed values, excluding page and figure identifiers."""
+    value = FIGURE.sub(" ", text.translate(TRANSLATE)).replace("٫", ".").replace("−", "-")
+    value = re.sub(r"(?<!\w)(?:صفحه[ٔی]*|الصفحة|page)\s*\d{1,5}(?!\w)", " ", value, flags=re.I)
+    return set(re.findall(r"(?<![\w.+-])[+-]?\d+(?:\.\d+)?(?!\w|\.\d)", value))
+
+
 def excerpt_options(parts, passages, focus=()):
     options = {}
-    priorities = words(" ".join(focus))
+    query = " ".join(focus)
+    priorities = words(query)
+    values = figure_numbers(query)
     for passage in passages:
         part = parts[passage - 1]
         text = part["text"]
@@ -733,8 +752,11 @@ def excerpt_options(parts, passages, focus=()):
             edge = text.rfind(" ", 40, 220)
             if edge > 0:
                 candidates = [text[:edge]]
+        if part.get("figure_match"):
+            candidates = [s for s in candidates if not diagram_labels_only(s)]
         if candidates:
             options[str(passage)] = sorted(dict.fromkeys(candidates), key=lambda val: (
+                len(values & figure_numbers(val)) if values and part.get("figure_match") else 0,
                 val in equations, len(words(val) & priorities), len(words(val))), reverse=True)[:3]
     return options
 
@@ -1049,6 +1071,35 @@ def review_excerpt_fallback(evidence):
     return {"answer": "", "citations": []}
 
 
+def complete_figure_citations(parts, citations, limit):
+    """Keep the original page boundary when a figure interrupts a quoted sentence."""
+    for cite in list(citations):
+        if cite["quote"].endswith((".", "!", "?", "؟")):
+            continue
+        for part in parts:
+            if not part.get("figure_match") or any(part[k] != cite.get(k) for k in ("key", "page", "paragraph")):
+                continue
+            before, found, after = part["text"].partition(cite["quote"])
+            if not found or (after.strip() and not re.match(r"\s+Figure\s+\d+\.\d+\b", after, re.I)):
+                continue
+            following = [i for i, p in enumerate(parts, 1) if p.get("continuation")
+                         and p["key"] == part["key"] and p["page"] == part["page"] + 1]
+            if len(following) != 1:
+                continue
+            number, = following
+            options = excerpt_options(parts, following)
+            if str(number) not in options:
+                continue
+            quote = options[str(number)][0]
+            if not quote.endswith((".", "!", "?", "؟")) or any(
+                    c["key"] == part["key"] and c["page"] == part["page"] + 1 and quote in c["quote"]
+                    for c in citations):
+                continue
+            if len(citations) >= limit:
+                return
+            citations.extend(source_citations([ExcerptCitation(passage=number, excerpt=1)], parts, options))
+
+
 def verified_excerpt_fallback(request, parts):
     """Offer attested source excerpts if a generated explanation could not be verified."""
     citations = []
@@ -1059,8 +1110,11 @@ def verified_excerpt_fallback(request, parts):
     if not citations:
         figure_passages = [i for i, part in enumerate(parts, 1) if part.get("figure_match")]
         excerpts = excerpt_options(parts, figure_passages, [request.question])
-        for number in list(excerpts)[:2]:
+        values = figure_numbers(request.question)
+        matches = [number for number, choices in excerpts.items() if values & figure_numbers(choices[0])]
+        for number in (matches or list(excerpts))[:2]:
             citations.extend(source_citations([ExcerptCitation(passage=int(number), excerpt=1)], parts, excerpts))
+        complete_figure_citations(parts, citations, 3)
     if not citations and (requested := explicit_pages(request.question)):
         topic = {term for term in words(request.question) if len(term) >= 3 and not term.isdecimal()}
         reviewed = [i for i, part in enumerate(parts, 1)
@@ -1083,6 +1137,8 @@ async def check_page_answer(model, request, parts, response, usage, *, retry=Fal
     cites = [cite["quote"] for cite in response["citations"] if cite["page"] in pages]
     if not cites:
         raise UnverifiedQuestion("missing_page_citation")
+    if any(p.get("figure_match") for p in selected) and any(diagram_labels_only(s) for s in cites):
+        raise UnverifiedQuestion("diagram_labels_only")
     continuations = [p for p in parts if p.get("continuation")]
     if continuations:
         cites.extend(c["quote"] for c in response["citations"] if any(
@@ -1111,6 +1167,12 @@ async def check_page_answer(model, request, parts, response, usage, *, retry=Fal
             cite["key"] == p["key"] and cite["page"] == p["page"] for p in continuations)]
     if identifiers - words(" ".join(cites)):
         raise UnverifiedQuestion("missing_cited_reference")
+    if continuations:
+        # Submit the additional page to the independent verifier before releasing it.
+        refs = response["citations"]
+        count = len(refs)
+        complete_figure_citations(parts, refs, 5)
+        cites.extend(c["quote"] for c in refs[count:])
     call = {"kind": "chat", "input": None, "output": None}
     usage.append(call)
     prompt = [

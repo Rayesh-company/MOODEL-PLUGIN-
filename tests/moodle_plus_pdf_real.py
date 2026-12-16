@@ -84,6 +84,19 @@ async def main():
     assert any("from collector to base" in quote for quote in quotes)
     assert not any(quote.startswith("34 dc") for quote in quotes)
 
+    question = "در صفحه ۴، در مدار شکل ۲٫۱۱۹، وقتی ورودی به ۲۰ ولت می‌رسد چه اتفاقی می‌افتد؟"
+    parts = assistant.figure_focus(question, list(assistant.pdf_chunks("file:137", pages)))
+    options = assistant.excerpt_options(parts, range(1, len(parts)+1), [question])
+    assert not any("Z1 Z2 0 t" in q for group in options.values() for q in group)
+    assert any("Z2 will then" in group[0] and anchor in group[0] for group in options.values())
+    assert any("region of conduction" in group[0] for group in options.values())
+    outage = assistant.verified_excerpt_fallback(assistant.Request(
+        notebook="notebook:benchmark", question=question,
+        documents=[dict(key="file:137", kind="pdf", revision=digest)]), parts)
+    assert [ref["page"] for ref in outage["citations"]] == [4, 5]
+    assert anchor in outage["citations"][0]["quote"] and "Z2 will then" in outage["citations"][0]["quote"]
+    assert "region of conduction" in outage["citations"][1]["quote"]
+
     # Values and operators transcribed from the rendered page, independent of both workers.
     p4 = " ".join(pages[3]["text"].split())
     gold = ["vo = vi when vi = 10 V.", "at the instant vi = 10 V.", anchor,

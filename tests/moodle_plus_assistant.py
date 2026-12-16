@@ -657,6 +657,30 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(exact_source_quote("۷۵۸۰", "۰/۷۵۸۰"))
         self.assertEqual(exact_source_quote("−6.13 V", text), "−6.13 V")
 
+    async def test_diagram_labels_cannot_support_a_component_action(self):
+        from api.moodle_assistant_api import check_page_answer, excerpt_options, UnverifiedQuestion
+        labels = "Q3 Q4 0 t vo + - 8 V 0 (a) V 0 0 T 8 V Q3 Q4 4 kΩ V"
+        request = self.request.model_copy(update={"question": "On page 6 in Fig. 3.2 what happens at 8 V?"})
+        parts = [{"page": 6, "text": labels, "figure_match": True}]
+        response = {"answer": "Q3 starts conducting.", "citations": [{"page": 6, "quote": labels}]}
+        model = AsyncMock()
+        model.ainvoke.return_value = AIMessage(content='{"status":"supported"}')
+        with self.assertRaises(UnverifiedQuestion):
+            await check_page_answer(model, request, parts, response, [])
+        model.ainvoke.assert_not_awaited()
+        self.assertFalse(excerpt_options(parts, [1], [request.question]))
+
+    def test_figure_prefers_the_requested_measurement_over_other_cases(self):
+        from api.moodle_assistant_api import diagram_labels_only, excerpt_options, figure_numbers
+        self.assertFalse(diagram_labels_only("V1 = 2 V + 3 V = 5 V and I = 1 A"))
+        self.assertEqual(figure_numbers("Page 8 Figure 4.12 at −۸٫۵ V and ۱۸ V."), {"-8.5", "18"})
+        action = "The output responds when the threshold reaches 8 V."
+        text = ("Figure 3.2 Input response for the test with an initial supply of 18 V. "
+                "The voltage on the second terminal reaches a low level at 8.5 V. " + action)
+        options = excerpt_options([{"figure_match": True, "text": text}], [1],
+                                  ["در صفحه ۶ شکل ۳٫۲ در ۸ ولت چه رخ می‌دهد؟"])
+        self.assertIn(action, options["1"][0])
+
     async def test_incomplete_figure_verdict_rechecks_identical_evidence_once(self):
         from api.moodle_assistant_api import check_page_answer, UnverifiedQuestion
         request = self.request.model_copy(update={"question": "Explain Figure 4.34 on page 76."})
@@ -769,6 +793,25 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": self.source}):
             evidence = await passages(self.request)
         self.assertEqual([(p["page"], p["text"]) for p in evidence.parts], [(8, target), (9, next_line)])
+
+    async def test_unfinished_figure_quote_includes_verified_continuation_once(self):
+        from api.moodle_assistant_api import check_page_answer, complete_figure_citations
+        start = "Figure 5.2 shows a loop with a small"
+        end = "resistance compared with the connected load."
+        part = dict(key="file:3", page=6, paragraph=1, text=start, figure_match=True)
+        continuation = dict(key="file:3", page=7, paragraph=1, text=end, continuation=True)
+        refs = [dict(key="file:3", page=6, paragraph=1, quote=start)]
+        for other in (dict(continuation, key="file:4"), dict(continuation, page=8)):
+            complete_figure_citations([part, other], refs, 5)
+            self.assertEqual(len(refs), 1)
+        model = AsyncMock()
+        model.ainvoke.return_value = AIMessage(content='{"status":"supported"}')
+        req = self.request.model_copy(update={"question": "Explain Fig. 5.2 on page 6"})
+        await check_page_answer(model, req, [part, continuation],
+                                {"answer": "The resistance is relatively small.", "citations": refs}, [])
+        self.assertEqual(json.loads(model.ainvoke.await_args.args[0][1].content)["citations"], [start, end])
+        complete_figure_citations([part, continuation], refs, 5)
+        self.assertEqual([c["page"] for c in refs], [6, 7])
 
     async def test_figure_answer_must_cite_the_component_and_its_action(self):
         condition = "The input and output duplicate each other until the input reaches 20 V."

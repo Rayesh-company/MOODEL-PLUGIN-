@@ -192,3 +192,13 @@ These draft links describe geometry only. Rotated pages and unsupported shapes c
 The real PDF regression requires five located review excerpts, including the Zener load condition and the common-collector impedance explanation. Reject a result that ends at a reference abbreviation. For the Persian follow-up, require the exact page 4 quote even when semantic ranking favors unrelated pages. The assistant unit suite also checks two points sharing a single passage and a changed source revision.
 
 The live quota replay produced excerpts from pages 1, 23, 38, 54 and 96. A separate replay supplied a prior Persian point and its original page 4 citation. The follow-up retained the 20 V quote. This verifies recovery with supplied history. The generated two-turn check still requires provider credit.
+
+## Figure evidence regression on 16 December 2026
+
+The original-prompt local run returned an answer about Z2 with a citation containing only diagram labels and voltages. The verifier accepted the answer despite the missing action. The shared evidence selector now filters long runs of isolated labels and matches signed values independently of page and figure numbers. A label-only citation in a figure response triggers a retry before model verification. This heuristic does not determine the meaning of a drawing.
+
+Run the assistant unit suite and the original electronics PDF regression after changing the selector. Check that 8 V ranks ahead of 18 V and 8.5 V, that signed decimal values stay intact and that real equations remain eligible. The incident question must return the 20 V condition and Z2 action on page 4. If the quotation ends at the diagram in mid-sentence, include the matching page 5 continuation separately and submit it to the verifier. Check that another document, the wrong page and duplicate continuations are excluded.
+
+The updated isolated Gemma 2 9B run used five local calls with 4,511 input and 428 output tokens. The model chose two page 4 excerpts. The shared code included the page 5 continuation before verification. Inspect both the answer and every citation when repeating the [learner replay](moodle-plus-assistant-local-tests.md). Counts may vary when more than one excerpt comes from the same page.
+
+The subsequent Moodle run used 11 local calls with 8,284 input and 740 output tokens across four fresh conversations. All three outlines contained 31 entries. The five-point review took 13.92 seconds and the Zener follow-up took 2.88 seconds. Each figure answer cited pages 4, 4 and 5. All 112 citation links opened before withdrawal and withheld excerpts afterwards. The fixture cleanup left the original activity visible.
