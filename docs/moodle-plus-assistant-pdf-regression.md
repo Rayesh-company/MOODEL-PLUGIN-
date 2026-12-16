@@ -80,6 +80,8 @@ The live upload had text after 2.38 seconds and all 182 vectors after 24.2 secon
 
 ## Older direct notebook uploads
 
+Run `python tests/moodle_plus_assistant_figures.py <ingestion-report.json> --audit-embeddings` against the local pilot with its database and API settings loaded. The test reads the saved vector rows before and after the outline request. It checks the source revision, unique chunk order, finite nonzero vectors and an identical digest of the stored vector records. The original v10 upload returned 31 located outline citations and retained all 182 vectors at 3,072 dimensions. This audit used zero model calls. The outline only exercises the deterministic PDF path.
+
 When answering a question against an older validated PDF index, the Assistant checks that the uploaded file resolves inside the configured uploads directory and that its bytes match the SHA-256 digest in the authorized index. It reads a bounded snapshot and uses updated pages only if the page count, numbering and usable-page coverage agree. This leaves the original publication revision, historical citations, saved text and stored notebook embeddings unchanged. The Assistant ranks the current passages using content-keyed vectors. Rebuilding the notebook's own persisted search index is a separate operation.
 
 Run the Assistant and real-file tests above. Check the original and updated text on page 59, identical contents ordering, an edited source, an inaccessible file, changed bytes, a matching file outside uploads, a blank page, a large snapshot and the byte limit. An unavailable original leaves the validated prior extraction in use. An invalid source revision must be withheld. Archived notebooks stay inaccessible.
