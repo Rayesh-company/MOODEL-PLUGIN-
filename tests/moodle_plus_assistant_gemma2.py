@@ -202,6 +202,8 @@ class LocalChat:
         if self.calls > 14:
             raise RuntimeError("Exceeded the local replay budget")
         spec = schema.model_json_schema()
+        if "review_excerpts" in context:
+            spec = "json"
         inputs = [{"role": "system" if m.type == "system" else "user", "content": m.content} for m in messages]
         convert = None
         if "--compact" in sys.argv and "passages" in context:
@@ -271,7 +273,7 @@ async def replay(api, request, original_pages):
             figure = await turn("در صفحه ۴، در مدار شکل ۲٫۱۱۹، وقتی ورودی به ۲۰ ولت می‌رسد چه اتفاقی می‌افتد؟")
             def persian(answer):
                 return len(re.findall(r"[\u0621-\u06cc]", answer)) >= 15 and not re.search(
-                    r"[\u3400-\u9fff]", answer)
+                    r"[\u0400-\u04ff\u0900-\u097f\u3400-\u9fff]", answer)
 
             points = re.findall(r"^\d+\. (.+)$", review["answer"], re.M)
             terms = {

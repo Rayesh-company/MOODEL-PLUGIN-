@@ -2,9 +2,27 @@
 
 Use the local model for routine regression. The test process substitutes the chat and embedding providers for its own lifetime. It does not update the platform registry or the stored notebook embeddings. The script refuses non-loopback Python socket connections. Use only a local Docker context and a dedicated local Ollama server with cloud features disabled.
 
+## Shared prompt regression
+
+Run the command below without the compact adapter to measure the actual Assistant prompts with local Gemma 2. The test substitutes the providers and supplies an Ollama output schema. The short translated review uses JSON mode and the same numbered keys as the shared API.
+
+```powershell
+python $test @inputs --9b
+```
+
+| Same electronics PDF | Local chat calls | Input tokens | Output tokens | Result |
+|---|---:|---:|---:|---|
+| Before the shared prompt changes | 8 | 19,974 | 976 | Review and figure fell back to excerpts. Follow-up was in English. |
+| Updated shared prompts | 6 | 6,485 | 458 | Five review points, a new load condition and the 20 V event |
+| Updated prompts through authenticated test API with full thread history | 6 | 6,840 | 468 | Prepared PDF upload and three answers succeeded |
+
+These token counts exclude local embeddings. The direct replay asks the figure question separately. For the authenticated variant start the isolated server below without `--compact`, prepare the same PDF with `prepare-stream?assistant_only=1`, then send the three electronics questions to `assistant/ask` with the previous answers and citations, including their source revision. Require five located review citations, fresh evidence for the follow-up, and separate citations for the action on page 4 and its continuation on page 5. Reject a citation that attaches a page continuation to a chunk ending inside the same paragraph. Verify each response against the original text. One sentence mixed English words into the Persian explanation of load resistance. A successful API run does not establish learner interface behavior or hosted model quality.
+
+The shared path can offer an English sentence per group for long Persian review requests when every group has suitable prose. It attaches original citations by ID and still submits the explanations for verification. A partial set of verifier decisions gets one targeted retry. A scoped follow-up can use new excerpts from the cited passages and must pass a support check against the returned citations. Keep the teacher's instructions in both paths.
+
 ## Setup
 
-The latest compact replay used five local calls with 4,288 input and 420 output tokens. Inspect the second point for the collector-to-base current ratio on page 34. An earlier review used an anecdote with an unresolved date. The shared excerpt selector now prefers explanatory relationships among otherwise comparable sentences. This affects fallback quotations and the compact adapter. Other generators choose their own review sentences.
+An earlier compact replay used five local calls with 4,288 input and 420 output tokens. Inspect the second point for the collector-to-base current ratio on page 34. An earlier review used an anecdote with an unresolved date. The shared excerpt selector now prefers explanatory relationships among otherwise comparable sentences.
 
 Check the full Persian follow-up before accepting the run. One model response closed valid JSON after “در حالت” without finishing the condition. The shared validator now rejects several common dangling phrases even when the provider reports a normal stop. Another response mistranslated offset voltage as capacitor voltage. The compact test glossary and regression cover that translation. Neither the glossary nor the compact prompt changes the hosted model configuration.
 

@@ -434,6 +434,60 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         model.ainvoke.assert_not_awaited()
         self.assertEqual(usage, [])
 
+    def test_focused_followup_renumbers_only_fresh_options_and_keeps_retry_intact(self):
+        from api.moodle_assistant_api import focused_followup_payload
+        old = "The load resistance can affect the output voltage."
+        new = "Current decreases when resistance increases at a fixed voltage."
+        previous = {"question": "Review", "answer": "Voltage", "citations": [
+            {"key": "file:1", "revision": "a" * 40, "page": 8, "paragraph": 1, "quote": old}]}
+        request = Request(notebook="notebook:book", question="ولتاژ را توضیح بده", history=[previous],
+                          documents=[{"key": "file:1", "revision": "a" * 40, "kind": "prepared_pdf"}])
+        options = {"3": [old, new], "4": [old]}
+        payload, reduced = focused_followup_payload(request, {"excerpt_options": options}, [])
+        self.assertEqual(reduced, {"3": [new]})
+        self.assertNotIn(old, payload[-1].content)
+        parts = [dict(key="file:1", page=8, paragraph=1, text=old + " " + new)] * 4
+        draft = '{"answer":"پاسخ","citations":[{"passage":3,"excerpt":1}]}'
+        self.assertEqual(verify(draft, parts, reduced)["citations"][0]["quote"], new)
+        self.assertEqual(verify(draft, parts, options)["citations"][0]["quote"], old)
+        self.assertEqual(focused_followup_payload(request, {"excerpt_options": {"3": [old]}}, []), ([], None))
+
+    async def test_followup_requires_support_in_the_returned_quotes(self):
+        from api.moodle_assistant_api import check_translated_followup, UnverifiedQuestion
+        response = {"answer": "جریان بار همیشه ثابت است.", "citations": [{"quote": "Current varies."}]}
+        model = AsyncMock()
+        model.ainvoke.return_value = self.review_audit({1: "unsupported"})
+        with self.assertRaisesRegex(UnverifiedQuestion, "unsupported_translation"):
+            await check_translated_followup(model, response, [])
+        audit = json.loads(model.ainvoke.await_args.args[0][-1].content)
+        self.assertEqual(audit["review_points"][0]["cited_text"], "Current varies.")
+
+    def test_translated_review_uses_only_offered_source_ids(self):
+        from api.moodle_assistant_api import Citation, InvalidReview, translated_review_output
+        choices = {"1": Citation(passage=7, quote="The voltage output falls with this load.")}
+        with self.assertRaises(InvalidReview):
+            translated_review_output('{"2":"یک ادعای بدون منبع"}', choices)
+        for invalid in ("A response in English", "ترجمه मिश्रित", "دیود زенера", {"passage": 12}):
+            result = json.loads(translated_review_output(json.dumps({"1": invalid}), choices))
+            self.assertEqual(result["points"], [])
+        output = translated_review_output('{"1":"در این بار ولتاژ خروجی کاهش می‌یابد."}', choices)
+        self.assertEqual(json.loads(output)["points"][0]["citation"], choices["1"].model_dump())
+
+    async def test_partial_audit_rechecks_only_undecided_groups(self):
+        parts = [{"text": f"Original statement {i}."} for i in range(1, 4)]
+        evidence = EvidenceSelection(parts, "en", ((1,), (2,), (3,)))
+        points = [CitedReviewPoint(i, part["text"], i, {"quote": part["text"]})
+                  for i, part in enumerate(parts, 1)]
+        model = AsyncMock()
+        model.ainvoke.side_effect = [self.review_audit({2: "unsupported", 1: "supported"}),
+                                     self.review_audit({3: "incomplete"})]
+        usage = []
+        failures = await check_review_claims(model, evidence, points, usage)
+        self.assertEqual(failures, {2: "unsupported", 3: "incomplete"})
+        self.assertEqual(len(usage), 2)
+        retry = json.loads(model.ainvoke.await_args.args[0][-1].content)
+        self.assertEqual([p["group"] for p in retry["review_points"]], [3])
+
     async def test_incomplete_audit_cannot_release_an_unchecked_point(self):
         source = self.review_source()
         model = AsyncMock()
@@ -936,6 +990,36 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("D3 conducts", result["answer"])
         self.assertEqual(result["citations"][0]["quote"], condition + " " + event)
         self.assertEqual(model.ainvoke.await_count, 3)
+
+    def test_intermediate_chunk_does_not_continue_on_the_next_page(self):
+        from api.moodle_assistant_api import complete_figure_citations, chunks
+        paragraph = "A" * 1250 + " The interrupted sentence belongs to the rest of the same paragraph."
+        parts = list(chunks("file:3", paragraph, page=7))
+        self.assertTrue(parts[0]["continues_in_paragraph"])
+        parts[0]["figure_match"] = True
+        parts.append(dict(key="file:3", page=8, paragraph=1, continuation=True,
+                          text="a different region of operation on the following page."))
+        refs = [dict(key="file:3", page=7, paragraph=1, quote=parts[0]["text"][-42:])]
+        complete_figure_citations(parts, refs, 5)
+        self.assertEqual(len(refs), 1)
+
+    async def test_overlapping_figure_sentences_keep_the_threshold_and_continuation(self):
+        from api.moodle_assistant_api import check_page_answer
+        lead = "The initial reading is 1 V."
+        condition = "The output follows the input until it reaches 8 V."
+        action = "D3 starts conducting while D4 is in a"
+        continuation = "region with a very low resistance."
+        parts = [dict(key="file:3", page=7, paragraph=1, figure_match=True,
+                      text=f"{lead} {condition} {action}"),
+                 dict(key="file:3", page=8, paragraph=1, continuation=True, text=continuation)]
+        self.request.question = "What happens at 8 V on page 7 in figure 3.14?"
+        result = verify(json.dumps({"answer": "At 8 V D3 conducts and D4 has low resistance.",
+                                   "citations": [{"passage": 1, "quote": f"{lead} {condition}"}]}), parts)
+        model = AsyncMock()
+        model.ainvoke.return_value = AIMessage(content='{"status":"supported"}')
+        await check_page_answer(model, self.request, parts, result, [], retry=True)
+        self.assertEqual([r["quote"] for r in result["citations"]], [f"{condition} {action}", continuation])
+        self.assertIn(continuation, model.ainvoke.await_args.args[0][-1].content)
 
     async def test_figure_format_recovery_uses_verified_excerpt_ids(self):
         quote = "In Fig. 3.14, D3 conducts above the threshold of 8 V."
