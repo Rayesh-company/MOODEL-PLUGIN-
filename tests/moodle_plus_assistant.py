@@ -93,7 +93,7 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
             self.assertLessEqual(len(response["citations"]), 96)
             self.assertEqual(response["citations"][0]["page"], 1)
             self.assertEqual(response["citations"][-1]["page"], 500)
-            source["pages"] = [source["pages"][0], {"number": 2, "text": "", "status": "unprocessed",
+            source["pages"] = [source["pages"][0], {"number": 2, "status": "unprocessed",
                                                      "reason": "ocr-required"}]
             response = await ask(self.request)
             self.assertIn("Coverage is partial", response["answer"])
@@ -986,6 +986,39 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(HTTPException) as error:
                     await passages(request.model_copy(update=update))
                 self.assertEqual(error.exception.status_code, 409)
+
+    async def test_sparse_lesson_pages_use_visual_order_and_skip_footers(self):
+        source = self.review_source()
+        source["pages"] = [
+            {"number": n, "status": "readable", "text": f"Footer\n{label}\n{title}",
+             "lineBoxes": [[1, 50, 20, 120, 35], [2, 45, 815, 135, 835], [3, 35, 766, 155, 790]]}
+            for n, label, title in [(1, "Lesson 1", "Wave motion"), (2, "Lesson 2", "Resonance")]
+        ]
+        self.request.question = "Table of contents"
+        with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": source}):
+            outline = await ask(self.request)
+        self.assertEqual([ref["quote"] for ref in outline["citations"]], ["Wave motion", "Resonance"])
+        self.assertTrue(all(ref["lineBoxes"][0][0] == 3 for ref in outline["citations"]))
+
+    async def test_reviewed_scan_headings_keep_physical_order_and_original_manifest(self):
+        reviewed = [{"page": 2, "text": "1.2 REVERSE BIAS"}, {"page": 2, "text": "1.3 BREAKDOWN"}]
+        document = {"key": "file:42", "kind": "prepared_pdf", "revision": "a" * 40, "reviewed": reviewed}
+        request = Request(notebook="notebook:book", question="Table of contents", documents=[document])
+        pages = [{"number": 1, "status": "readable", "text": "1.1 FORWARD BIAS"},
+                 {"number": 2, "status": "unprocessed", "reason": "ocr-required"},
+                 {"number": 3, "status": "readable", "text": "1.4 APPLICATIONS"}]
+        with patch("api.moodle_assistant_api.attachment_checkpoint", return_value={"pages": pages}):
+            outline = await ask(request)
+            self.assertEqual([r["page"] for r in outline["citations"]], [1, 2, 2, 3])
+            self.assertEqual([r["paragraph"] for r in outline["citations"] if r.get("reviewed")], [1, 2])
+            self.assertIn("Coverage is partial", outline["answer"])
+            request.question = "What is reverse bias?"
+            evidence = await passages(request)
+            self.assertEqual([p["page"] for p in evidence.parts], [1, 2, 2, 3])
+            self.assertNotIn("text", pages[1])
+            request.documents[0].reviewed.clear()
+            request.question = "Table of contents"
+            self.assertEqual([r["page"] for r in (await ask(request))["citations"]], [1, 3])
 
     async def test_scan_requires_review_before_excerpts_are_used(self):
         document = {"key": "file:42", "kind": "prepared_pdf", "revision": "a" * 40}

@@ -218,6 +218,14 @@ An answer to an explicit page question must cite a requested page whenever it dr
 * On the 94-page Persian fixture, 40 fresh worker runs gave p95 first-page time of 0.313 seconds and p95 full extraction time of 0.750 seconds.
 * On the original 100-page electronics PDF, all pages had text and locations, with 83 retaining partial-content warnings. The restarted pilot returned 31 ordered citations from a v10 upload, including all 26 numbered sections. The review returned provider_quota with five excerpts. The live conversation remains an open release check.
 
+## Mixed PDF outlines
+
+The worker can omit the text field on an unreadable page. An outline request for the 500-page benchmark originally failed with HTTP 502. Supplying empty strings for missing text removed the exception but returned only two front-matter entries. The repeated lesson labels become visible when the reader orders the sparse title pages by vertical position instead of the order in which the PDF stored its footer and title.
+
+Run the 500-page benchmark above. Require all 17 visually checked lesson titles in physical order from page 41 through 472. Check the word and number sequence after normalizing elongation marks and punctuation. Each citation must have line coordinates and its exact original quotation in the answer. Preserve the partial coverage notice for unreviewed scans. These checks do not certify bidirectional punctuation or every section inside a lesson.
+
+The assistant suite also verifies a mixed native and teacher-reviewed outline. Use distinct paragraph numbers for excerpts on the same page. Repeating the request after withdrawing the teacher text must omit both reviewed headings. The persistent PDF manifest must never include those additions.
+
 ## Two-page scan order and Latin symbols
 
 Run the following command against the 40-page Persian electronics scan with the paired Persian and English models listed above. The external command must be a local Tesseract executable. The last arguments show a WSL example.

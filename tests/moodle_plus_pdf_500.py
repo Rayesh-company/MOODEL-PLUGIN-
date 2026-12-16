@@ -70,6 +70,30 @@ async def stream_attachment(source):
                 patch.object(assistant, "provision_langchain_model",
                              side_effect=AssertionError("unexpected generation")):
             answer = await client.post("/moodle-internal/assistant/ask", json=question)
+            contents = await client.post("/moodle-internal/assistant/ask",
+                                         json={**question, "question": "فهرست مطالب"})
+            assert contents.status_code == 200, contents.text[:250]
+            outline = contents.json()
+            assert outline["citations"] and not outline["usage"] and "پوشش ناقص" in outline["answer"]
+            assert len(outline["answer"]) <= 6000 and len(outline["citations"]) <= 96
+            # Checked against the 17 rendered divider pages, including the first
+            # two similarly named lessons. Compare title words and numbers
+            # independently of typographic elongation and bidi punctuation.
+            expected = {
+                41: "ایمان 1", 62: "ایمان 2", 88: "ایمان از روی آگاهی",
+                111: "ایمان زاینده و همراه با تعهدات عملی", 134: "ایمان و پایبندی به تعهدات",
+                162: "نویدها 1", 187: "نویدها 2", 218: "توحید در جهانبینی اسلام",
+                243: "توحید در ایدئولوژی اسلام", 272: "عبادت و اطاعت انحصاری خدا",
+                297: "روح توحید نفی عبودیت غیر خدا", 326: "توحید و نفی طبقات اجتماعی",
+                354: "تأثیرات روانی توحید", 382: "فلسفۀ نبوت", 408: "بعثت در نبوت",
+                438: "رستاخیز اجتماعی نبوت", 472: "هدفهای نبوت",
+            }
+            assert [ref["page"] for ref in outline["citations"]] == list(expected)
+            for ref in outline["citations"]:
+                title = " ".join(retrieval.tokens(ref["quote"].replace("ـ", "")))
+                assert title == expected[ref["page"]], (ref["page"], title)
+                assert ref["lineBoxes"] and ref["quote"] in outline["answer"]
+            print("500-page outline citations", len(outline["citations"]))
             out_of_range = await client.post("/moodle-internal/assistant/ask",
                                              json={**question, "question": "موضوع متن در صفحه ۵۰۱ چیست؟"})
             range_outside = await client.post("/moodle-internal/assistant/ask",

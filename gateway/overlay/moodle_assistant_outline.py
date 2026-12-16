@@ -241,6 +241,33 @@ SUPPLEMENT = {"problems", "exercises", "references", "bibliography", "appendix",
               "تمرین ها", "تمرینات", "منابع", "خلاصه", "المراجع", "التمارين"}
 
 
+LESSON_LABEL = re.compile(
+    r"(?:جلس[ۀەه]|درس|فصل|session|lesson|lecture|unit|chapter|الدرس|المحاضرة|الفصل) "
+    r"(?:\d{1,3}|[^\W\d_]{2,16})$")
+
+
+def lesson_titles(pages, by_page):
+    """Find a title below an ordinal on sparse divider pages, in visual order."""
+    for page in pages:
+        lines = page["text"].splitlines()
+        boxes = sorted((b for b in page.get("lineBoxes", []) if 1 <= b[0] <= len(lines)),
+                       key=lambda b: -b[4])
+        if not 2 <= len(boxes) <= 12:
+            continue
+        label, title = boxes[:2]
+        if not LESSON_LABEL.fullmatch(" ".join(tokens(lines[label[0]-1]))):
+            continue
+        line = " ".join(lines[title[0]-1].split())
+        if (title[4] > label[2] or title[4] < label[4] * .75
+                or title[4] - title[2] < .9 * (label[4] - label[2])
+                or not line or len(line) > 120 or not line[0].isalpha()
+                or "\ufffd" in line or line.endswith((".", "؟", "?"))):
+            continue
+        part = next((p for p in by_page.get(page["number"], []) if line in p["text"]), None)
+        if part:
+            yield part, line, False
+
+
 def slide_titles(pages, by_page):
     """Select prominent, isolated lines near the top of slides, excluding footer text."""
     seen = set()
@@ -353,14 +380,17 @@ def contents_rows(pages, parts):
                 and len({p["page"] for p in matches}) >= 2):
             headings.append((matches[0], short, True))
             seen.add(key)
-    if not numbered:
-        occupied = {part["page"] for part, _, _ in headings}
+    occupied = {part["page"] for part, _, _ in headings}
+    lessons = [row for row in lesson_titles(pages, by_page) if row[0]["page"] not in occupied]
+    if len(lessons) >= 2:
+        headings.extend(lessons)
+    elif not numbered:
         headings.extend(row for row in slide_titles(pages, by_page) if row[0]["page"] not in occupied)
     headings.sort(key=lambda row: row[0]["page"])
     if not headings:
         return samples, True
     # A split PDF can begin in the middle of a section. Preserve an opening
     # excerpt without presenting it as the original section heading.
-    if samples and samples[0][0]["page"] < headings[0][0]["page"]:
+    if len(lessons) < 2 and samples and samples[0][0]["page"] < headings[0][0]["page"]:
         headings.insert(0, samples[0])
     return headings, gaps

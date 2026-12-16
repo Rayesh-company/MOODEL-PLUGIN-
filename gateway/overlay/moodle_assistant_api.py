@@ -455,17 +455,31 @@ async def passages(request, usage=None):
             if manifest is None:
                 raise AttachmentMissing(doc.key)
             document_pages = manifest["pages"]
-            native_passages = list(pdf_chunks(doc.key, document_pages))
+            pdf_parts = list(pdf_chunks(doc.key, document_pages))
             allowed_pages = {page["number"] for page in document_pages if page["status"] != "blank"}
+            reviewed_lines = {}
+            paragraphs = {}
+            for part in pdf_parts:
+                paragraphs[part["page"]] = part["paragraph"]
             for excerpt in doc.reviewed:
                 if excerpt.page not in allowed_pages:
                     raise HTTPException(422)
                 value = " ".join(excerpt.text.split())
                 if not value or "\ufffd" in value or any(ord(char) < 32 for char in value):
                     raise HTTPException(422)
-                native_passages.extend(dict(part, reviewed=True, partial=True)
-                                       for part in chunks(doc.key, value, excerpt.page))
-            result.extend(native_passages)
+                reviewed_lines.setdefault(excerpt.page, []).append(value)
+                paragraphs[excerpt.page] = paragraphs.get(excerpt.page, 0) + 1
+                pdf_parts.append(dict(key=doc.key, page=excerpt.page, paragraph=paragraphs[excerpt.page],
+                                      text=value, reviewed=True, partial=True))
+            if reviewed_lines:
+                # This view is request-local. Never cache a teacher's approval
+                # with the original PDF or assign native boxes to a transcript.
+                document_pages = [
+                    dict(page, text="\n".join(filter(None, [page.get("text"), *reviewed_lines[page["number"]]])))
+                    if page["number"] in reviewed_lines else page for page in document_pages
+                ]
+                pdf_parts.sort(key=lambda part: part["page"])
+            result.extend(pdf_parts)
         else:
             raw = base64.b64decode(doc.data, validate=True)
             if not doc.key.startswith("file:") or hashlib.sha1(raw).hexdigest() != doc.revision:
@@ -477,7 +491,9 @@ async def passages(request, usage=None):
                 document_pages = manifest["pages"]
                 result.extend(pdf_chunks(doc.key, document_pages))
         if document_pages:
-            documents[doc.key] = document_pages
+            # The worker omits text on image-only, blank and failed pages.
+            # Preserve the physical page and status for outline gap reporting.
+            documents[doc.key] = [page if "text" in page else dict(page, text="") for page in document_pages]
     if len(request.documents) == 1 and (requested := explicit_pages(request.question)):
         pdf_pages = documents.get(request.documents[0].key, [])
         if pdf_pages and requested - {page["number"] for page in pdf_pages}:
@@ -513,7 +529,7 @@ async def select_passages(request, usage, result, documents):
     language = lesson_review(request.question, previous, result) if len(request.documents) == 1 else None
     if language:
         document_pages = documents.get(request.documents[0].key, [])
-        outline = None if any(p.get("reviewed") for p in result) else outline_review(document_pages, result)
+        outline = outline_review(document_pages, result)
         if outline is not None:
             selected, groups = outline
             return EvidenceSelection(selected, language, groups, result)
@@ -858,7 +874,7 @@ def render_contents(documents, pages, parts, language):
     incomplete = False
     for index, doc in enumerate(documents, 1):
         rows, gaps = contents_rows(pages.get(doc.key, []), [p for p in parts if p["key"] == doc.key])
-        incomplete |= gaps or not rows
+        incomplete |= gaps or not rows or any(p.get("reviewed") and p["key"] == doc.key for p in parts)
         if len(documents) > 1:
             lines.append(f"{source} {index}")
         # Keep history replayable within the same request schema. Distribute
