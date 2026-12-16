@@ -54,12 +54,14 @@ The original prompts on 9B produced only four review points and answered two que
 Load the pilot's existing local database and API password settings. Supply a disposable test notebook ID as `$book`. Use a separate test ingress with the same Moodle site and gateway secrets. Point its course API to `http://127.0.0.1:19436`. Start the isolated server in its own shell.
 
 ```powershell
-python $test @inputs --9b --compact --serve $book
+python $test @inputs --9b --serve $book
 ```
 
 The service mounts the Assistant and PDF routers under the normal authentication middleware. It limits answer generation to the chosen notebook and the exact attachment revision. It stops after 15 minutes or when the printed stop file is created. The replay budget is 14 local generation and verification requests per process.
 
 In another PowerShell 7 shell, use the same notebook ID, a private output directory and the fixture student credentials. The [real PDF fixture instructions](moodle-plus-assistant-pdf-regression.md) explain the required site and user setup. Only use this fixture on the local test site.
+
+Keep the ordinary pilot on port 18880. The student test uses a second Moodle web container on loopback port 19438 with its own site copy, sessions and caches, sharing the fixture database and read-only file store. Set its wwwroot and server port to match the published port. Verify that its effective mod_mpassistant gateway is forced to http://host.docker.internal:19437 and that this dedicated gateway routes course 2 only to the isolated API on 19436 before submitting questions. The Python network guard covers only the test process. Sending the questions to the regular site can incur provider charges. If interrupted, clean the same fixture tag before shutting down the temporary services.
 
 ```powershell
 $tag = "assistant-bench-$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())"
@@ -71,7 +73,7 @@ $seed = docker exec $container php $fixture seed $tag $book electronics | Conver
 if ($LASTEXITCODE -or !$seed.cmid) { throw "Fixture setup failed" }
 $activity = $seed.cmid
 $http = "tests/moodle_plus_assistant_real_http.mjs"
-$site = "http://127.0.0.1:18880"
+$site = "http://127.0.0.1:19438"
 node $http electronics $site student.a $activity > "$cache/lesson.ndjson"
 if ($LASTEXITCODE) { throw "Electronics conversation failed" }
 foreach ($i in 1..3) {
@@ -89,5 +91,7 @@ docker exec $container php $fixture clean $tag
 ```
 
 The Python replay checker reads the saved results with no model requests. It checks thread separation, activity, question order, turn numbers, citation ordinals, all 31 heading pages and the original Zener questions. A claim about Z1 must include evidence of conduction from the continuation. The server independently checks original page text and the presence of citation coordinates.
+
+On 2026-12-16 the shared prompts at `d1763ae` passed this student replay on Gemma 2 9B. All 107 citations opened and access was withdrawn successfully. Each outline contained 31 headings. The five-point Persian review was followed by a short, single-sentence explanation with one new citation. The figure answer used both pages 4 and 5. The four conversations used 12 local calls with 15,699 input and 677 output tokens. Citation counts vary with supported claims. These checks do not measure teaching depth.
 
 Combine the four NDJSON files, withdraw the tagged fixture source with `revoke`, run the HTTP test's `revoked` profile against the combined file, then use `clean` for the same tag. Check that the original activity remains visible. In each of two runs all 108 citation links opened before withdrawal and withheld excerpts afterwards. Each run of four conversations used 11 local calls. The figure answer still included an English phrase in one Persian response. These local runs leave the separate hosted-model check open.
