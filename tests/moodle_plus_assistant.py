@@ -1040,6 +1040,19 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["citations"][0]["quote"], quote)
         self.assertEqual(len(result["usage"]), 2)
 
+    async def test_unreviewed_scan_page_inside_searchable_pdf_returns_scan_notice(self):
+        source = dict(self.source, pages=[
+            {"number": 1, "status": "readable", "text": "The input voltage measures 10 volts."},
+            {"number": 2, "status": "unprocessed", "reason": "ocr-required"},
+        ])
+        self.request.question = "What is the input voltage on page 2?"
+        with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": source}), \
+                patch.object(retrieval, "semantic_scores", side_effect=AssertionError("unexpected embedding")), \
+                patch("api.moodle_assistant_api.provision_langchain_model",
+                      side_effect=AssertionError("unexpected generation")):
+            response = await ask(self.request)
+        self.assertEqual(response, {"answer": "", "citations": [], "notice": "scan_needs_review", "usage": []})
+
     async def test_provider_timeout_can_show_checked_excerpts_for_the_requested_scan_page(self):
         quote = "Forward bias gives the junction low resistance."
         document = {"key": "file:42", "kind": "prepared_pdf", "revision": "a" * 40,

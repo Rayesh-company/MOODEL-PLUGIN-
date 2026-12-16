@@ -14,9 +14,11 @@ sys.path.insert(0, str(build))
 os.chdir(build)
 from open_notebook.utils import moodle_pdf as pdf
 from api.moodle_assistant_api import router as assistant_router
+from api import moodle_assistant_api as assistant
 from api.moodle_pdf_api import router as pdf_router
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
+from unittest.mock import patch
 
 with source.open("rb") as stream:
     digest = hashlib.file_digest(stream, "sha256").digest()
@@ -61,6 +63,15 @@ async def stream_attachment(source):
         for other in (body("notebook:other", key, revision), body(notebook, "file:501", revision),
                       body(notebook, key, other_revision)):
             assert (await client.post(status, json=other)).json() == {"ready": []}
+        question = {"notebook": notebook, "question": "موضوع متن در صفحه ۵۰۰ چیست؟",
+                    "documents": [{"key": key, "revision": revision, "kind": "prepared_pdf"}]}
+        with patch.object(assistant, "rank_passages", side_effect=AssertionError("unexpected retrieval")), \
+                patch.object(assistant, "provision_langchain_model",
+                             side_effect=AssertionError("unexpected generation")):
+            answer = await client.post("/moodle-internal/assistant/ask", json=question)
+        assert answer.status_code == 200 and answer.json() == {
+            "answer": "", "citations": [], "notice": "scan_needs_review", "usage": [],
+        }
     return pdf.attachment_checkpoint(notebook, key, revision), attempt, seconds
 
 

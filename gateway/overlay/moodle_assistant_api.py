@@ -423,7 +423,6 @@ def review_multiple_sources(documents, parts, language):
 
 
 async def passages(request, usage=None):
-    requires_ocr = False
     keys = [doc.key for doc in request.documents if doc.kind == "source"]
     sources = await published_sources(request.notebook, keys) if keys else {}
     result = []
@@ -450,7 +449,6 @@ async def passages(request, usage=None):
             if manifest is None:
                 raise AttachmentMissing(doc.key)
             document_pages = manifest["pages"]
-            requires_ocr |= any(p.get("reason") == "ocr-required" for p in document_pages)
             native_passages = list(pdf_chunks(doc.key, document_pages))
             allowed_pages = {page["number"] for page in document_pages if page["status"] != "blank"}
             for excerpt in doc.reviewed:
@@ -471,16 +469,23 @@ async def passages(request, usage=None):
             else:
                 manifest = await extract(raw)
                 document_pages = manifest["pages"]
-                requires_ocr |= any(p.get("reason") == "ocr-required" for p in document_pages)
                 result.extend(pdf_chunks(doc.key, document_pages))
         if document_pages:
             documents[doc.key] = document_pages
     if not result:
-        if requires_ocr:
+        if any(page.get("reason") == "ocr-required" for pages in documents.values() for page in pages):
             raise ImageOnlyEvidence()
         raise HTTPException(422)
     if documents and (language := contents_language(request.question)):
         return EvidenceSelection([], contents=render_contents(request.documents, documents, result, language))
+    if len(request.documents) == 1 and (requested := explicit_pages(request.question)):
+        # A scan-only page must not be answered using a different page. A
+        # teacher-reviewed transcript counts as evidence for its own page.
+        scan_pages = {page["number"] for page in documents.get(request.documents[0].key, [])
+                      if page.get("reason") == "ocr-required"}
+        available = {part["page"] for part in result}
+        if requested <= scan_pages - available:
+            raise ImageOnlyEvidence()
     previous = request.history[-1].question if request.history else ""
     previous_answer = request.history[-1].answer if request.history else ""
     if len(request.documents) > 1 and (language := review_language(request.question, previous)):
