@@ -153,6 +153,7 @@ async def main():
     excerpts = recovery["citations"]
     assert len(excerpts) == 5 and not recovery["answer"]
     assert "Zener" in excerpts[0]["quote"] and "load resistance" in excerpts[0]["quote"]
+    assert "collector current is 200 times the magnitude of the base current" in excerpts[1]["quote"]
     assert "impedance-matching" in excerpts[2]["quote"]
     for entry in excerpts:
         assert entry["lineBoxes"] and not entry["quote"].endswith(("Eq.", "Fig."))

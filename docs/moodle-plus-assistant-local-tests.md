@@ -4,6 +4,10 @@ Use the local model for routine regression. The test process substitutes the cha
 
 ## Setup
 
+The latest compact replay used five local calls with 4,288 input and 420 output tokens. Inspect the second point for the collector-to-base current ratio on page 34. An earlier review used an anecdote with an unresolved date. The shared excerpt selector now prefers explanatory relationships among otherwise comparable sentences. This affects fallback quotations and the compact adapter. Other generators choose their own review sentences.
+
+Check the full Persian follow-up before accepting the run. One model response closed valid JSON after “در حالت” without finishing the condition. The shared validator now rejects several common dangling phrases even when the provider reports a normal stop. Another response mistranslated offset voltage as capacitor voltage. The compact test glossary and regression cover that translation. Neither the glossary nor the compact prompt changes the hosted model configuration.
+
 1. Use the incident PDF from the Moodle fixture and the current patched export. Run from the repository root with the Open Notebook Python environment. Keep the model directory, cache, output files and credentials outside the repository.
 2. Start Ollama on `127.0.0.1:19434` with `OLLAMA_NO_CLOUD=1` and locally installed `gemma2:9b`. The measured run used Ollama 0.11.8 and model digest `ff02c3702f322b9e075e9568332d96c0a7028002f1a5a056e0a6784320a4db0b`. The smaller 2B variant mixed languages and failed quality checks.
 3. Use a separate Python environment with sentence-transformers 6.3.0, transformers 5.27.1 and torch 2.10.0 for the local EmbeddingGemma 2 directory. The test verifies the weight hash. Set the four shell variables below to the export, encoder Python executable, model directory and a private writable cache directory.

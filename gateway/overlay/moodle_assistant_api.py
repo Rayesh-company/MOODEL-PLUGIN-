@@ -919,11 +919,20 @@ def read_question_response(output):
         return Response.model_validate(draft)
 
 
+def unfinished_clause(text):
+    # A provider may close valid JSON immediately before a quoted state or condition.
+    return len(text.split()) >= 6 and re.search(
+        r"\s(?:در حالت|در وضعیت|به دلیل|به طوری که|به شرطی که|in the state of|"
+        r"provided that|such that|في حالة|بشرط أن)$", text.rstrip(), re.I)
+
+
 def verify(output, parts, excerpts=None, supplement_language=None):
     draft = read_question_response(output)
     answer = clean_answer_text(draft.answer)
     if not answer or not draft.citations:
         return {"answer": "", "citations": []}
+    if unfinished_clause(answer):
+        raise UnverifiedQuestion("unfinished_answer")
     if supplement_language:
         for extra in draft.supplement or []:
             label = SUPPLEMENT_LABEL[supplement_language][extra.kind]
@@ -949,7 +958,7 @@ def verify_review(output, evidence, excerpts=None):
             continue
         explanation = " ".join(point.explanation.split())
         normalized = tuple(tokens(explanation))
-        if normalized in seen or len(normalized) < 4:
+        if normalized in seen or len(normalized) < 4 or unfinished_clause(explanation):
             failures[group] = "duplicate_or_short_point"
             continue
         try:
@@ -1065,7 +1074,11 @@ def review_sentence_quality(pair):
     sentence = pair[1]
     labels = re.search(r"(?:\b[A-Z]{1,3}\s+){5}|(?i:\b(?:Fig(?:ure)?|Eq|Chapter)\b)|=", sentence)
     heading = re.search(r"\b[A-Z]{3,}\s+[A-Z]{3,}\b", sentence) or re.match(r"(?:[A-Z][\w-]*,?\s+){4}", sentence)
-    return (not labels, not heading and not sentence[0].islower(), len(words(sentence)))
+    # Length alone often promotes historical asides over a usable relationship.
+    explains = re.search(
+        r"\b(?:because|therefore|results? in|used (?:primarily )?for|\d+(?:\.\d+)? times|"
+        r"زیرا|در نتیجه|باعث|برابر|لأن|لذلك|يؤدي إلى)\b", sentence, re.I)
+    return (not labels, not heading and not sentence[0].islower(), bool(explains), len(words(sentence)))
 
 
 def review_excerpt_fallback(evidence):
@@ -1463,6 +1476,7 @@ async def generate_answer(request, usage):
                         if isinstance(error, UnverifiedQuestion):
                             context["answer_review"] = (
                                 "The previous answer or its citations could not be verified. "
+                                "Finish each sentence, including the final condition or state. "
                                 "Quote the complete clause supporting the answer with any necessary conditions. "
                                 "Add a second source quote if needed. "
                                 "Distinguish examples and ask for clarification when the question is underspecified."

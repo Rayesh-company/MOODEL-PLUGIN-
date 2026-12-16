@@ -1045,6 +1045,28 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         request.history[0].citations[1].revision = "f" * 40
         self.assertIsNone(verified_excerpt_fallback(request, [part]))
 
+    def test_stopped_json_can_still_contain_an_unfinished_answer(self):
+        from api.moodle_assistant_api import UnverifiedQuestion
+        part = dict(key="source:book", page=1, paragraph=1, text="The device remains on.")
+        draft = {"answer": "مقاومت بار باید در محدوده مشخصی باشد تا مطمئن شود زنری در حالت",
+                 "citations": [{"passage": 1, "quote": part["text"]}]}
+        with self.assertRaisesRegex(UnverifiedQuestion, "unfinished_answer"):
+            verify(json.dumps(draft), [part])
+        draft["answer"] += " روشن باقی می‌ماند"
+        self.assertEqual(verify(json.dumps(draft), [part])["answer"], draft["answer"])
+
+    def test_review_prefers_explanations_to_longer_anecdotes(self):
+        examples = [
+            ("It was on the morning of that day that the team finally presented the first working prototype.",
+             "The pressure doubles because the volume halves."),
+            ("در همان روز گروه پژوهش برای اولین بار نمونه آزمایشی دستگاه را در آزمایشگاه دانشگاه معرفی کرد.",
+             "فشار دو برابر می‌شود زیرا حجم نصف می‌شود."),
+        ]
+        for anecdote, explanation in examples:
+            part = dict(key="source:gas", page=1, paragraph=1, text=anecdote + " " + explanation)
+            result = review_excerpt_fallback(EvidenceSelection([part], "fa", ((1,),)))
+            self.assertEqual(result["citations"][0]["quote"], explanation)
+
     def test_review_avoids_partial_equations_and_diagram_labels(self):
         quote = "A loss of pressure reduces the boiling point of water."
         text = ("A B C D E F G H Figure 1.2 Nodes of the diagram showing each element. "

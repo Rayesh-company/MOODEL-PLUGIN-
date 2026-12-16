@@ -167,7 +167,9 @@ class LocalChat:
                         for key, text in excerpts.items()}
         prior = context.get("history", [])
         if prior and not review:
-            prompt += ("\nThis is a follow-up. Explain how it works with a new fact or condition. "
+            prompt += ("\nThis is a follow-up. Explain one new condition in a complete sentence. "
+                       "State the outcome explicitly and finish with a period. "
+                       "Keep technical terms in English if unsure. Offset voltage = ولتاژ آفست. "
                        "Use new evidence, not the earlier summary. Earlier question: " + prior[-1]["question"])
         if review:
             prompt += ("\nTechnical glossary: common-collector = کلکتور مشترک, common-emitter = امیتر مشترک, "
@@ -286,7 +288,9 @@ async def replay(api, request, original_pages):
                 "review": len(review["citations"]) == len(points) == 5 and all(map(persian, points))
                           and not any("خراب" in point and "off" in ref["quote"]
                                       for point, ref in zip(points, review["citations"])),
-                "followup": bool(persian(follow["answer"]) and re.search("زی?نر", follow["answer"]) and
+                "followup": bool(persian(follow["answer"]) and follow["answer"].endswith(".")
+                                 and "خازن" not in follow["answer"]
+                                 and re.search("زی?نر", follow["answer"]) and
                                  re.search("ولتاژ|جریان|بار", follow["answer"]) and
                                  any("Zener" in c["quote"] or "load resistance" in c["quote"]
                                      for c in follow["citations"])),
