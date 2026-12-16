@@ -1271,13 +1271,28 @@ async def generate_answer(request, usage):
         context["excerpt_options"] = excerpt_options(parts, [i for i, p in enumerate(parts, 1)
                                                               if p["page"] in requested_pages or p.get("continuation")],
                                                      [request.question])
+    followup_options = False
     if not evidence.review_language:
         anchors = prior_evidence(request, parts)
         if anchors:
             context["prior_cited_passages"] = [i for i, part in enumerate(parts, 1) if part in anchors]
+            if not requested_pages:
+                # The passages have already passed the source and revision checks.
+                # Offer immutable quote choices on the first attempt.
+                choices = excerpt_options(parts, context["prior_cited_passages"],
+                                          [request.question, *[p["text"][:280] for p in anchors]])
+                if choices:
+                    context["excerpt_options"] = choices
+                    followup_options = True
     adaptive = supplementary_allowed(request, evidence)
     guidance = INSTRUCTIONS + (REVIEW_INSTRUCTIONS if evidence.review_language else QUESTION_INSTRUCTIONS)
     guidance += ADAPTIVE_INSTRUCTIONS if adaptive else "\n" + SOURCE_ONLY
+    if followup_options:
+        guidance += (
+            '\nFor a follow-up, you can cite a numbered excerpt from excerpt_options using '
+            '{"passage":1,"excerpt":1} with the actual one-based IDs, or quote the source exactly. '
+            "Use the prior point to identify the topic and explain an additional fact when supported."
+        )
     if requested_pages and any(next(equation_excerpts(p, words(request.question)), None)
                                for p in parts if p["page"] in requested_pages):
         guidance += (

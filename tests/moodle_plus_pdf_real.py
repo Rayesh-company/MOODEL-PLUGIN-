@@ -249,6 +249,25 @@ async def main():
     fallback = assistant.verified_excerpt_fallback(request, evidence.parts)
     assert [(c["page"], c["quote"]) for c in fallback["citations"]] == [(4, anchor)]
     assert 5 in [p["page"] for p in evidence.parts], "The continuation page must be in context"
+    model = AsyncMock()
+
+    async def use_numbered_evidence(messages):
+        context = json.loads(messages[-1].content)
+        for index in context["prior_cited_passages"]:
+            for number, quote in enumerate(context["excerpt_options"].get(str(index), []), 1):
+                if anchor in quote:
+                    return AIMessage(content=json.dumps({
+                        "answer": "تا ورودی به ۲۰ ولت برسد، خروجی ورودی را دنبال می‌کند.",
+                        "citations": [{"passage": index, "excerpt": number}],
+                    }))
+        raise AssertionError("The cited 20 V condition was absent from the first request")
+
+    model.ainvoke.side_effect = use_numbered_evidence
+    with patch.object(retrieval, "semantic_scores", side_effect=adverse), \
+            patch.object(assistant, "provision_langchain_model", return_value=model):
+        followup = await assistant.ask(request)
+    model.ainvoke.assert_awaited_once()
+    assert followup["citations"][0]["page"] == 4 and followup["citations"][0]["lineBoxes"]
     print(json.dumps({"pdf_sha1": digest, "contents_citations": len(references), "baseline": metrics(old), "candidate": metrics(pages),
                       "gold_fields_baseline": sum(s in old_p4 for s in gold),
                       "gold_fields_candidate": sum(s in p4 for s in gold),

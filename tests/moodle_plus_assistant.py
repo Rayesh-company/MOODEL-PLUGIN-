@@ -595,6 +595,24 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
                                  side_effect=lambda *args: list(range(len(args[3])))):
                 result = await passages(self.request)
             self.assertEqual(any(quote in part["text"] for part in result.parts), expected)
+            if expected:
+                model = AsyncMock()
+                async def respond(payload, **_):
+                    context = json.loads(payload[1].content)
+                    passage = str(context["prior_cited_passages"][0])
+                    self.assertIn(quote, context["excerpt_options"][passage])
+                    return AIMessage(content=json.dumps({
+                        "answer": "ولتاژ خروجی در ۲۰ ولت ثابت می‌ماند.",
+                        "citations": [{"passage": int(passage), "excerpt": 1}],
+                    }))
+                model.ainvoke.side_effect = respond
+                with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": source}), \
+                        patch("api.moodle_assistant_api.provision_langchain_model", return_value=model), \
+                        patch.object(retrieval, "semantic_scores",
+                                     side_effect=lambda *args: list(range(len(args[3])))):
+                    reply = await ask(self.request)
+                self.assertEqual(reply["citations"][0]["quote"], quote)
+                model.ainvoke.assert_awaited_once()
 
     async def test_only_selected_source_and_private_followup(self):
         model = AsyncMock()

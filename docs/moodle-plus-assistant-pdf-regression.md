@@ -218,6 +218,8 @@ The same excerpt fallback applies when all generated review points fail format, 
 
 The original-prompt Gemma 2 2B replay reproduced the failed claim checks on the real PDF. Moodle's Assistant API returned five original excerpts after the two rejected review attempts. The later follow-up still failed validation, so this run verifies review recovery only.
 
+A follow-up with an attested citation now receives numbered excerpts from the cited passages on its first request. The original PDF regression pins the page 4 evidence despite adverse semantic ranking and verifies that a numbered citation resolves without a second generation call. The compact Gemma 2 9B replay passed the review, follow-up and figure checks in five local calls with 4,224 input and 462 output tokens.
+
 The real PDF regression requires five located review excerpts, including the Zener load condition and the common-collector impedance explanation. Reject a result that ends at a reference abbreviation. For the Persian follow-up, require the exact page 4 quote even when semantic ranking favors unrelated pages. The assistant unit suite also checks two points sharing a single passage and a changed source revision.
 
 The live quota replay produced excerpts from pages 1, 23, 38, 54 and 96. A separate replay supplied a prior Persian point and its original page 4 citation. The follow-up retained the 20 V quote. This verifies recovery with supplied history. The generated two-turn check still requires provider credit.
