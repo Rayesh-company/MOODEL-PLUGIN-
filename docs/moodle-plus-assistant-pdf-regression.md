@@ -201,6 +201,8 @@ The 200-page streaming test also injects a temporary first-page parser error. Th
 
 After loading the retry fix in the local pilot, the actual gateway and API prepared the 33,148,503-byte fixture in 18.78 seconds. The readiness check returned the file for the matching notebook and an empty result for a different notebook. A separate Moodle teacher replay on the original electronics activity opened all 31 citations in 859 milliseconds. The replay used the deterministic outline request.
 
+To check the upper boundary through the running gateway, use the same excerpt procedure with `range(501)` and a separate output file. Send its SHA-1 in the normal authenticated Assistant preparation request and query readiness for that same notebook, file and revision. The adjacent 501-page excerpt was 33,213,562 bytes. The local gateway returned HTTP 422 in 0.81 seconds and the readiness list stayed empty. This supplements the automated 499, 500 and 501-page worker tests.
+
 * Pages with locations rose from 417 to 468 out of 468 pages with native text. A separate comparison found no changes to digits or arithmetic operators. This measures location coverage, not transcription accuracy.
 * On the local pilot machine, the priority range took 1.28 seconds. Full extraction took another 19.58 seconds in one attempt. A cached read took 0.22 seconds.
 * On the 94-page Persian fixture, 40 fresh worker runs gave p95 first-page time of 0.313 seconds and p95 full extraction time of 0.750 seconds.
