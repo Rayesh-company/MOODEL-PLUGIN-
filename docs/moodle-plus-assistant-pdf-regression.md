@@ -205,6 +205,8 @@ To check the upper boundary through the running gateway, use the same excerpt pr
 
 The 500-page test also asks the prepared Assistant for the content of physical page 500, which is an unreviewed scan. It requires the scan review notice and verifies that the request invokes neither retrieval nor generation. Reviewed transcripts and pages with usable native text remain eligible for answers.
 
+The same test asks for page 501 of the prepared 500-page PDF. The Assistant must report that the page is outside the file without retrieving passages, invoking a model or returning citations. Moodle preserves the notice in conversation history in Persian, English and Arabic.
+
 * Pages with locations rose from 417 to 468 out of 468 pages with native text. A separate comparison found no changes to digits or arithmetic operators. This measures location coverage, not transcription accuracy.
 * On the local pilot machine, the priority range took 1.28 seconds. Full extraction took another 19.58 seconds in one attempt. A cached read took 0.22 seconds.
 * On the 94-page Persian fixture, 40 fresh worker runs gave p95 first-page time of 0.313 seconds and p95 full extraction time of 0.750 seconds.

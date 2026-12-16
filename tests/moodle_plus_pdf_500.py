@@ -69,8 +69,13 @@ async def stream_attachment(source):
                 patch.object(assistant, "provision_langchain_model",
                              side_effect=AssertionError("unexpected generation")):
             answer = await client.post("/moodle-internal/assistant/ask", json=question)
+            out_of_range = await client.post("/moodle-internal/assistant/ask",
+                                             json={**question, "question": "موضوع متن در صفحه ۵۰۱ چیست؟"})
         assert answer.status_code == 200 and answer.json() == {
             "answer": "", "citations": [], "notice": "scan_needs_review", "usage": [],
+        }
+        assert out_of_range.status_code == 200 and out_of_range.json() == {
+            "answer": "", "citations": [], "notice": "page_outside_pdf", "usage": [],
         }
     return pdf.attachment_checkpoint(notebook, key, revision), attempt, seconds
 

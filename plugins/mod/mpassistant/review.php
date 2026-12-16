@@ -90,6 +90,7 @@ foreach ($report['results'] as $row) {
     } else {
         echo html_writer::div(s($response['answer'] ?: match ($response['notice'] ?? '') {
                 'scan_needs_review' => $labels['scanneedsreview'],
+                'page_outside_pdf' => $labels['pageoutsidepdf'],
                 'provider_unavailable' => $labels['providerunavailable'],
                 'provider_quota' => $labels['providerquota'],
                 'verified_excerpt_only' => $labels['verifiedexcerptonly'],

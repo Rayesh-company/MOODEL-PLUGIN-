@@ -1065,10 +1065,13 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         with patch("api.moodle_assistant_api.attachment_checkpoint", return_value={"pages": [page]}), \
                 patch("api.moodle_assistant_api.provision_langchain_model", return_value=model):
             result = await ask(request)
-            for unrelated in ("What is the battery voltage on page 2?", "What is the junction resistance on page 3?"):
-                with self.assertRaises(HTTPException) as error:
-                    await ask(request.model_copy(update={"question": unrelated}))
-                self.assertEqual(error.exception.status_code, 504)
+            with self.assertRaises(HTTPException) as error:
+                await ask(request.model_copy(update={"question": "What is the battery voltage on page 2?"}))
+            self.assertEqual(error.exception.status_code, 504)
+            calls = model.ainvoke.await_count
+            missing = await ask(request.model_copy(update={"question": "What is the junction resistance on page 3?"}))
+            self.assertEqual(missing, {"answer": "", "citations": [], "notice": "page_outside_pdf", "usage": []})
+            self.assertEqual(model.ainvoke.await_count, calls)
         self.assertEqual(result["notice"], "verified_excerpt_only")
         self.assertEqual(result["answer"], "")
         self.assertEqual([p["quote"] for p in result["citations"]], [quote])

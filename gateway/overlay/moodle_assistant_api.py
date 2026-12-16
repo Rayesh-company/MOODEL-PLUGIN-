@@ -383,6 +383,11 @@ class ImageOnlyEvidence(HTTPException):
         super().__init__(422)
 
 
+class PageOutsidePdf(HTTPException):
+    def __init__(self):
+        super().__init__(422)
+
+
 def review_multiple_sources(documents, parts, language):
     by_key = {}
     for part in parts:
@@ -472,20 +477,21 @@ async def passages(request, usage=None):
                 result.extend(pdf_chunks(doc.key, document_pages))
         if document_pages:
             documents[doc.key] = document_pages
+    if len(request.documents) == 1 and (requested := explicit_pages(request.question)):
+        pdf_pages = documents.get(request.documents[0].key, [])
+        if pdf_pages and requested - {page["number"] for page in pdf_pages}:
+            raise PageOutsidePdf()
+        # A reviewed transcript counts as evidence for its own scanned page.
+        scan_pages = {page["number"] for page in pdf_pages if page.get("reason") == "ocr-required"}
+        available = {part["page"] for part in result}
+        if requested <= scan_pages - available:
+            raise ImageOnlyEvidence()
     if not result:
         if any(page.get("reason") == "ocr-required" for pages in documents.values() for page in pages):
             raise ImageOnlyEvidence()
         raise HTTPException(422)
     if documents and (language := contents_language(request.question)):
         return EvidenceSelection([], contents=render_contents(request.documents, documents, result, language))
-    if len(request.documents) == 1 and (requested := explicit_pages(request.question)):
-        # A scan-only page must not be answered using a different page. A
-        # teacher-reviewed transcript counts as evidence for its own page.
-        scan_pages = {page["number"] for page in documents.get(request.documents[0].key, [])
-                      if page.get("reason") == "ocr-required"}
-        available = {part["page"] for part in result}
-        if requested <= scan_pages - available:
-            raise ImageOnlyEvidence()
     previous = request.history[-1].question if request.history else ""
     previous_answer = request.history[-1].answer if request.history else ""
     if len(request.documents) > 1 and (language := review_language(request.question, previous)):
@@ -1020,6 +1026,8 @@ async def ask(request: Request):
         raise HTTPException(409, detail={"missing_pdf": error.source, "usage": usage}) from error
     except ImageOnlyEvidence:
         return {"answer": "", "citations": [], "notice": "scan_needs_review", "usage": usage}
+    except PageOutsidePdf:
+        return {"answer": "", "citations": [], "notice": "page_outside_pdf", "usage": usage}
     except HTTPException as error:
         raise HTTPException(error.status_code, detail={"usage": usage}) from error
     except Exception as error:

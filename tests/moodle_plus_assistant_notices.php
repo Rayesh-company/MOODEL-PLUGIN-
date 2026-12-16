@@ -10,7 +10,8 @@ foreach (['fa', 'en', 'ar'] as $language) {
     }
 }
 $scope = ['file:1' => ['revision' => str_repeat('c', 40)]];
-foreach (['provider_quota', 'provider_unavailable', 'verified_excerpt_only', 'scan_needs_review', 'private_error'] as $notice) {
+foreach (['provider_quota', 'provider_unavailable', 'verified_excerpt_only', 'scan_needs_review', 'page_outside_pdf',
+        'private_error'] as $notice) {
     $response = ['answer' => '', 'notice' => $notice, 'citations' => []];
     $row = \mod_mpassistant\conversation_history::record('Question', $response, $scope);
     $turn = \mod_mpassistant\conversation_history::replay($row, $scope);
