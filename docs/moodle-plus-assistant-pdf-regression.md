@@ -189,6 +189,10 @@ with pymupdf.open("tarhe-kolli.pdf") as doc:
 
 Run `python tests/moodle_plus_pdf_500.py <patched-export> reader-500.pdf`. The test pins the excerpt hash, reads pages 401–420 first, checks those pages against a full extraction and repeats the read from cache. It checks the identities of all 32 image-only pages against a visual review. They include handwritten pages and must remain marked for OCR until verified.
 
+The full extraction uses the Assistant's streaming API and a private temporary checkpoint database. It rejects a mismatched upload revision and confirms that the saved preparation is ready only for the matching notebook, file and revision. The test drives the application routers in process. Run the separate Moodle gateway check to verify network routing and access permissions.
+
+On the local test machine, the priority range finished in 1.11 seconds, the 33 MB stream was prepared in one attempt in 18.39 seconds, and a cached extraction took 0.23 seconds. The streamed manifest preserved all 500 page numbers and citation locations for all 468 pages with native text.
+
 * Pages with locations rose from 417 to 468 out of 468 pages with native text. A separate comparison found no changes to digits or arithmetic operators. This measures location coverage, not transcription accuracy.
 * On the local pilot machine, the priority range took 1.28 seconds. Full extraction took another 19.58 seconds in one attempt. A cached read took 0.22 seconds.
 * On the 94-page Persian fixture, 40 fresh worker runs gave p95 first-page time of 0.313 seconds and p95 full extraction time of 0.750 seconds.

@@ -1,4 +1,4 @@
-"""Read pages 401–420 early, then compare to the full 500-page extraction."""
+"""Compare priority pages with the full extraction through the Assistant upload route."""
 import asyncio
 import hashlib
 import json
@@ -13,10 +13,55 @@ build = Path(sys.argv[1]).resolve()
 sys.path.insert(0, str(build))
 os.chdir(build)
 from open_notebook.utils import moodle_pdf as pdf
+from api.moodle_assistant_api import router as assistant_router
+from api.moodle_pdf_api import router as pdf_router
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
 
 with source.open("rb") as stream:
     digest = hashlib.file_digest(stream, "sha256").digest()
 assert digest.hex() == "79a807927c60143bd4edf43272d7b0efc74f98e0c6204c54b05dc7f29bf8286d"
+
+
+async def stream_attachment(source):
+    with source.open("rb") as stream:
+        revision = hashlib.file_digest(stream, "sha1").hexdigest()
+    notebook, key = "notebook:benchmark", "file:500"
+    headers = {"X-Moodle-Source-Digest": revision,
+               "X-Moodle-PDF-Notebook": notebook, "X-Moodle-PDF-Source": key}
+    app = FastAPI()
+    app.include_router(pdf_router)
+    app.include_router(assistant_router)
+
+    async def chunks():
+        with source.open("rb") as stream:
+            while chunk := stream.read(1024 * 1024):
+                yield chunk
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://fixture") as client:
+        status = "/moodle-internal/assistant/pdf-status"
+        def body(book, source_key, digest):
+            return {"notebook": book, "documents": [{"key": source_key, "revision": digest}]}
+
+        payload = body(notebook, key, revision)
+        upload = "/moodle-internal/pdf/prepare-stream?assistant_only=1"
+        invalid = await client.post(upload, headers={**headers, "X-Moodle-Source-Digest": "0" * 40},
+                                    content=chunks())
+        assert invalid.status_code == 409
+        assert (await client.post(status, json=payload)).json() == {"ready": []}
+        started = time.monotonic()
+        for attempt in range(1, 4):
+            result = await client.post(upload, headers=headers, content=chunks())
+            if result.status_code != 503:
+                break
+        assert result.status_code == 200 and result.json() == {"prepared": True}, result.text
+        seconds = time.monotonic() - started
+        assert (await client.post(status, json=payload)).json() == {"ready": [key]}
+        other_revision = "0" * 40
+        for other in (body("notebook:other", key, revision), body(notebook, "file:501", revision),
+                      body(notebook, key, other_revision)):
+            assert (await client.post(status, json=other)).json() == {"ready": []}
+    return pdf.attachment_checkpoint(notebook, key, revision), attempt, seconds
 
 
 async def benchmark(folder):
@@ -29,12 +74,9 @@ async def benchmark(folder):
         early.extend(result["pages"])
     assert [page["number"] for page in early] == list(range(401, 421))
     early_seconds = time.monotonic() - start
-    for attempt in range(1, 4):
-        result = await pdf.extract_verified_file(source, digest)
-        assert result["pageCount"] == 500
-        pages = result["pages"]
-        if not any(p.get("reason") == "interrupted" for p in pages):
-            break
+    result, attempt, full_seconds = await stream_attachment(source)
+    assert result["pageCount"] == 500
+    pages = result["pages"]
     assert [p["number"] for p in pages] == list(range(1, 501))
     assert pages[400:420] == early
     assert all(p.get("reason") in (None, "ocr-required") for p in pages)
@@ -47,7 +89,6 @@ async def benchmark(folder):
     ]
     assert all(pages[n-1].get("reason") == "ocr-required" for n in missing)
     assert all(p.get("lineBoxes") for p in text)
-    full_seconds = time.monotonic()-start-early_seconds
     warm_start = time.monotonic()
     assert await pdf.extract_verified_file(source, digest) == result
     print(json.dumps({"profile": result["profile"], "early_seconds": round(early_seconds, 3),
