@@ -209,6 +209,8 @@ The same test asks for page 501 of the prepared 500-page PDF. The Assistant must
 
 The test repeats the boundary check with the range 499–501. Requests for page ranges in Persian, English and Arabic include both endpoints. Unit tests check that figure numbers and voltages elsewhere in the question are kept out of the page range.
 
+An answer to an explicit page question must cite a requested page whenever it draws on paginated evidence. The unit test rejects a nonnumeric answer backed only by the next page, including when retrieval misses the requested page. A valid nonnumeric citation passes the page check without an extra model call.
+
 * Pages with locations rose from 417 to 468 out of 468 pages with native text. A separate comparison found no changes to digits or arithmetic operators. This measures location coverage, not transcription accuracy.
 * On the local pilot machine, the priority range took 1.28 seconds. Full extraction took another 19.58 seconds in one attempt. A cached read took 0.22 seconds.
 * On the 94-page Persian fixture, 40 fresh worker runs gave p95 first-page time of 0.313 seconds and p95 full extraction time of 0.750 seconds.

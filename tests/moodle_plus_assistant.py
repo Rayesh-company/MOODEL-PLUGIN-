@@ -811,6 +811,23 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(outcome["usage"], [{"kind": "chat", "input": 130, "output": 14},
                                             {"kind": "chat", "input": 138, "output": 24}])
 
+    async def test_nonnumeric_page_answer_must_cite_the_requested_page(self):
+        from api.moodle_assistant_api import check_page_answer, UnverifiedQuestion
+
+        request = self.request.model_copy(update={"question": "What does the circuit do on page 4?"})
+        parts = [{"page": 4, "text": "The circuit limits the output."},
+                 {"page": 5, "text": "The circuit filters noise."}]
+        response = {"answer": "It filters noise.", "citations": [{"page": 5, "quote": parts[1]["text"]}]}
+        model = AsyncMock()
+        with self.assertRaisesRegex(UnverifiedQuestion, "missing_page_citation"):
+            await check_page_answer(model, request, parts, response, [])
+        with self.assertRaisesRegex(UnverifiedQuestion, "missing_page_citation"):
+            await check_page_answer(model, request, parts[1:], response, [])
+        response["citations"] = [{"page": 4, "quote": parts[0]["text"]}]
+        response["answer"] = "It limits the output."
+        await check_page_answer(model, request, parts, response, [])
+        model.ainvoke.assert_not_awaited()
+
     async def test_page_answer_is_retried_when_two_examples_are_conflated(self):
         quote = "In Fig. 2.119, Z2 will turn on when the input reaches 20 V."
         different = "In Fig. 2.115 the fixed output is 20 V for input from 23.67 V to 36.87 V."

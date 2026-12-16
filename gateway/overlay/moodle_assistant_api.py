@@ -1143,13 +1143,14 @@ def verified_excerpt_fallback(request, parts):
 
 async def check_page_answer(model, request, parts, response, usage, *, retry=False):
     pages = explicit_pages(request.question)
-    selected = [p for p in parts if p["page"] in pages]
-    if not selected or not (any(c.isdecimal() for c in response["answer"])
-                            or any(p.get("figure_match") for p in selected)):
+    if not pages or not any(p["page"] for p in parts):
         return
+    selected = [p for p in parts if p["page"] in pages]
     cites = [cite["quote"] for cite in response["citations"] if cite["page"] in pages]
     if not cites:
         raise UnverifiedQuestion("missing_page_citation")
+    if not (any(c.isdecimal() for c in response["answer"]) or any(p.get("figure_match") for p in selected)):
+        return
     if any(p.get("figure_match") for p in selected) and any(diagram_labels_only(s) for s in cites):
         raise UnverifiedQuestion("diagram_labels_only")
     continuations = [p for p in parts if p.get("continuation")]
