@@ -289,7 +289,8 @@ def overview_passages(passages, max_results=MAX_RESULTS):
 
 def explicit_pages(question):
     references = re.finditer(
-        r"(?<!\w)(?:صفحه(?:[ٔ‌ی]*| ها(?:ی)?)|صفحات|الصفحات?|pages?)\s*(\d{1,5})"
+        r"(?<!\w)(?:صفحه(?:[ٔ‌ی]*| ها(?:ی)?)|(?:ال)?صفح(?:ة|ات)|pages?)\s*"
+        r"(?:(?:شماره|رقم|number|no\.?)\s*)?(\d{1,5})"
         r"(?:\s*(?:[-–—]|to|through|تا|إلی)\s*(\d{1,5}))?(?!\w|[.٫]\d)",
         question.translate(TRANSLATE), re.I,
     )

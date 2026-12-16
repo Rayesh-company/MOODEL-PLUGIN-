@@ -21,12 +21,35 @@ from langchain_core.messages import AIMessage
 
 
 class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
+    def test_only_the_damaged_numbered_equation_gets_a_warning(self):
+        from api.moodle_assistant_api import damaged_equation_answer
+        rows = ["P = x + \ufffd", "(7.31)", "Q = a + b", "(7.32)"]
+        part = dict(key="file:3", page=6, paragraph=1, text=" ".join(rows), locations=[])
+        start = 0
+        for i, row in enumerate(rows):
+            part["locations"].append((start, start + len(row), [i, 1, 1, 2, 2]))
+            start += len(row) + 1
+        req = self.request.model_copy(update={"language": "en", "question": "Explain equation 7.31 on page 6"})
+        result = damaged_equation_answer(req, [part])
+        self.assertIn("unreadable", result["answer"])
+        self.assertEqual(result["citations"][0]["quote"], "(7.31)")
+        for q in ["Explain equation 7.32 on page 6", "Explain equation 7.31 on page 7",
+                  "Explain figure 7.31 on page 6", "Explain equation 7.310 on page 6"]:
+            self.assertIsNone(damaged_equation_answer(req.model_copy(update={"question": q}), [part]))
+        for changed in [dict(part, reviewed=True), dict(part, locations=[]),
+                        dict(part, text=part["text"].replace("\ufffd", "y"))]:
+            self.assertIsNone(damaged_equation_answer(req, [changed]))
+
     def test_explicit_page_ranges_keep_other_numbers_out_of_scope(self):
         samples = {
             "Explain figure 2.119 at 20 V on pages 4–5": {4, 5},
             "صفحات ۴ تا ۶ رو توضیح بده": {4, 5, 6},
             "صفحهٔ ۵ را توضیح بده": {5},
             "اشرح الصفحات ٤ إلى ٦": {4, 5, 6},
+            "اشرح المعادلة ٤٫٤٩ في الصفحة ٩٩": {99},
+            "راجع صفحة رقم ١٢": {12},
+            "صفحهٔ شماره ۵ را توضیح بده": {5},
+            "page number 37": {37},
             "What is the 20 V condition on page 4?": {4},
             "page 4.12": set(),
             "pages 1–99999": {1, 99999},

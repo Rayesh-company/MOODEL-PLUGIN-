@@ -6,6 +6,10 @@ import { login } from './fixtures/moodle_login.mjs';
 const [profile = 'electronics', origin = 'http://127.0.0.1:18880', username = 'student.a', activityId] = process.argv.slice(2);
 const outlineQuestion = 'موضوعات اصلی جزوه را به ترتیب و با شمارهٔ صفحه فهرست کن.';
 const configs = {
+  damaged_equation: {
+    cmid: 165,
+    questions: ['رابطهٔ ۴٫۴۹ در صفحهٔ ۹۹ را توضیح بده.'],
+  },
   outline_only: {
     cmid: 165,
     questions: [outlineQuestion],
@@ -120,6 +124,15 @@ for (const question of questions) {
   const result = { question, answer, elapsedMs: elapsed, citations: refs, thread: view.href };
   console.log(JSON.stringify(result));
   results.push(result);
+}
+if (profile === 'damaged_equation') {
+  const [result] = results;
+  assert.match(result.answer, /خوانا نیست/);
+  assert.match(result.answer, /99/);
+  assert.equal(result.citations.length, 1);
+  assert.match(result.citations[0].quote, /^\(4\.49\) The resulting equation.*VBE\.$/);
+  assert.doesNotMatch(result.answer + result.citations[0].quote, /\uFFFD/);
+  process.exit(0);
 }
 if (profile === 'equations') {
   const [bias, voltage] = results;

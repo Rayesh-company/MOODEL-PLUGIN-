@@ -227,6 +227,19 @@ async def main():
     titles = "\n".join(r["quote"] for r in references if re.match(r"^\d+\.\d+ ", r["quote"]))
     assert hashlib.sha256(titles.encode()).hexdigest() == "ddd54d109d1f6c56434e2c8cdaa635c4e86c5f6d489fcbd2c7ab1f13a2774ede"
     assert not contents["usage"]
+    with patch.object(assistant, "provision_langchain_model") as chat, patch.object(retrieval, "semantic_scores") as embed:
+        for language, question, warning in [
+                ("fa", "رابطهٔ ۴٫۴۹ در صفحهٔ ۹۹ را توضیح بده.", "خوانا نیست"),
+                ("en", "Explain Eq. (4.49) on page 99.", "unreadable"),
+                ("ar", "اشرح المعادلة ٤٫٤٩ في الصفحة ٩٩", "غير مقروء")]:
+            guarded = await assistant.ask(request.model_copy(update={
+                "language": language, "question": question, "history": []}))
+            assert warning in guarded["answer"] and not guarded["usage"], guarded
+            ref, = guarded["citations"]
+            assert ref["page"] == 99 and ref["quote"].startswith("(4.49) The resulting equation")
+            assert ref.get("lineBoxes") and "\ufffd" not in ref["quote"] and ref["quote"].endswith("VBE.")
+        chat.assert_not_called()
+        embed.assert_not_called()
     rejected_model = AsyncMock()
     rejected_model.ainvoke.return_value = AIMessage(content="A review without citations.")
     with patch.object(assistant, "provision_langchain_model", return_value=rejected_model):

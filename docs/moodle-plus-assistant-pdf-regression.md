@@ -262,4 +262,14 @@ Run the assistant unit suite and the original electronics PDF regression after c
 
 The updated isolated Gemma 2 9B run used five local calls with 4,511 input and 428 output tokens. The model chose two page 4 excerpts. The shared code included the page 5 continuation before verification. Inspect both the answer and every citation when repeating the [learner replay](moodle-plus-assistant-local-tests.md). Counts may vary when more than one excerpt comes from the same page.
 
+## Unreadable numbered equations
+
+The two unresolved markers on PDF page 99 belong to one equation, 4.49. The source has ambiguous grouping. Treat a confident transcription of its denominator as a failure. The extracted text can still support other questions on that page.
+
+1. Run the real PDF test above. The Persian, English and Arabic prompts for equation 4.49 on page 99 must each return a localized warning, the original equation label with its intact following sentence and a page location. Both embedding and chat calls must stay at zero.
+2. Run the Assistant unit suite. A separate generated example checks that a damaged 7.31 does not suppress 7.32, a different page, a figure, a reviewed transcript or an undamaged equation. Page lookup includes singular and plural Arabic and explicit page numbers.
+3. Use the [isolated student setup](moodle-plus-assistant-local-tests.md) and run `node $http damaged_equation $site student.a $activity` before withdrawing the fixture. Add its NDJSON result to the file used for the withdrawal check. Open the source and verify the link lands on the original evidence without repeating the damaged formula.
+
+This guard applies to a single PDF and a single explicit page and numbered equation with located lines. It does not repair ambiguous printed mathematics. A request outside this scope still uses the normal retrieval and verification path.
+
 The subsequent Moodle run used 11 local calls with 8,284 input and 740 output tokens across four fresh conversations. All three outlines contained 31 entries. The five-point review took 13.92 seconds and the Zener follow-up took 2.88 seconds. Each figure answer cited pages 4, 4 and 5. All 112 citation links opened before withdrawal and withheld excerpts afterwards. The fixture cleanup left the original activity visible.

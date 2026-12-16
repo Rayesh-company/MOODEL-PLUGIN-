@@ -555,6 +555,8 @@ async def select_passages(request, usage, result, documents):
             groups.append(tuple(n for n, part in enumerate(selected, 1) if part["page"] in window))
         return EvidenceSelection(selected, language, tuple(groups), result)
 
+    if warning := damaged_equation_answer(request, result):
+        return EvidenceSelection([], substitution=warning)
     if direct := substitution_answer(request, result):
         return EvidenceSelection([], substitution=direct)
     if focused := figure_focus(request.question, result):
@@ -752,6 +754,57 @@ def diagram_labels_only(text):
     labels = sum(len(t) <= 2 or t.isdecimal() or bool(re.fullmatch(r"[a-z]{1,3}\d+", t))
                  for t in fields)
     return labels >= len(fields) - 1 and sum(t.isdecimal() for t in fields) >= 3
+
+
+def damaged_equation_answer(request, parts):
+    """Keep an explicitly requested unreadable formula out of model inference."""
+    pages = explicit_pages(request.question)
+    if len(request.documents) != 1 or len(pages) != 1:
+        return None
+    question = request.question.translate(TRANSLATE).replace("٫", ".")
+    labels = re.findall(r"(?:\b(?:eq\.?|equation|formula)|رابطه[ٔی]?|معادله[ٔی]?|معادلة|فرمول)"
+                        r"\s*\(?(\d+(?:\.\d+)+)(?!\d|\.\d)", question, re.I)
+    if len(labels) != 1:
+        return None
+    page = next(iter(pages))
+    for part in parts:
+        text = part["text"]
+        if part["page"] != page or "\ufffd" not in text or part.get("reviewed"):
+            continue
+        # A parenthesized label must end a located line. A prose reference to
+        # the same number is not evidence that the formula itself is damaged.
+        spans = part.get("locations", [])
+        for i, (start, end, _) in enumerate(spans):
+            line = text[start:end]
+            marker = re.search(r"\(\d+(?:[.٫]\d+)+\)$", line)
+            if not marker or marker[0][1:-1].translate(TRANSLATE).replace("٫", ".") != labels[0]:
+                continue
+            for a, b, _ in reversed(spans[max(0, i - 16):i + 1]):
+                row = text[a:b]
+                if end - a > 240 or re.search(r"[.!?؟]$", row):
+                    break
+                if not re.search("[=≅]", row):
+                    continue
+                if "\ufffd" not in text[a:end]:
+                    break
+                # Extend a repeated label with its intact following sentence
+                # so the locator cannot select a later prose cross-reference.
+                quote = marker[0]
+                if text.count(quote) != 1:
+                    following = re.match(r"\s+.{1,190}?(?<!\bEq)(?<!\bFig)[.!?؟](?=\s|$)", text[end:], re.I)
+                    if not following or "\ufffd" in following[0]:
+                        break
+                    quote += following[0]
+                refs = source_citations([Citation(passage=1, quote=quote)], [part])
+                if not refs[0].get("lineBoxes"):
+                    break
+                message = {
+                    "fa": f"بخشی از معادلهٔ {marker[0]} در متن استخراج‌شده خوانا نیست. برای بررسی نمادها و پرانتزها، صفحهٔ {page} فایل اصلی را از پیوند منبع باز کنید.",
+                    "en": f"Part of equation {marker[0]} is unreadable in the extracted text. Open PDF page {page} from the source link to check the symbols and parentheses.",
+                    "ar": f"جزء من المعادلة {marker[0]} غير مقروء في النص المستخرج. افتح الصفحة {page} من ملف PDF الأصلي عبر رابط المصدر للتحقق من الرموز والأقواس.",
+                }
+                return {"answer": message[request.language], "citations": refs}
+    return None
 
 
 def figure_numbers(text):
