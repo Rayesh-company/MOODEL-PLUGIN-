@@ -193,6 +193,8 @@ The full extraction uses the Assistant's streaming API and a private temporary c
 
 On the local test machine, the priority range finished in 1.11 seconds, the 33 MB stream was prepared in one attempt in 18.39 seconds, and a cached extraction took 0.23 seconds. The streamed manifest preserved all 500 page numbers and citation locations for all 468 pages with native text.
 
+The 200-page streaming test also injects a temporary first-page parser error. The initial upload must return HTTP 503 and stay absent from Assistant readiness. On retry it must return HTTP 200 and extract only the failed range. The Assistant attachment cache uses a new identity so an older incomplete manifest cannot appear ready. Previously successful ranges remain reusable.
+
 * Pages with locations rose from 417 to 468 out of 468 pages with native text. A separate comparison found no changes to digits or arithmetic operators. This measures location coverage, not transcription accuracy.
 * On the local pilot machine, the priority range took 1.28 seconds. Full extraction took another 19.58 seconds in one attempt. A cached read took 0.22 seconds.
 * On the 94-page Persian fixture, 40 fresh worker runs gave p95 first-page time of 0.313 seconds and p95 full extraction time of 0.750 seconds.

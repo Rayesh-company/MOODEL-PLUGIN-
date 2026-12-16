@@ -8,17 +8,20 @@ import subprocess
 import sys
 import time
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 sys.path.insert(0, sys.argv[1])
 os.chdir(sys.argv[1])
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from api.moodle_pdf_api import router, RANGED_MAX_BYTES
+from api.moodle_assistant_api import router as assistant_router
 from open_notebook.utils import moodle_pdf
 from open_notebook.utils.moodle_pdf_worker import PAGES_PER_RANGE
 
 app = FastAPI()
 app.include_router(router)
+app.include_router(assistant_router)
 route = "/moodle-internal/pdf/prepare-stream"
 digest = "2cbe57b7d5140dce94815e5c441a80c8aae6d99e"
 def parts(size, original):
@@ -82,6 +85,44 @@ async def run(original):
                     assert manifest["pages"][0]["status"] == "blank"
             print(json.dumps({"bytes": length or len(original), "status": expected,
                               "s": round(time.perf_counter() - start, 2)}), flush=True)
+async def retry_failed_page(original, directory):
+    moodle_pdf.PAGE_CACHE = directory / "retry.sqlite"
+    notebook, key = "notebook:retry", "file:21"
+    headers = {"X-Moodle-Source-Digest": digest, "X-Moodle-PDF-Notebook": notebook,
+               "X-Moodle-PDF-Source": key}
+    payload = {"notebook": notebook, "documents": [{"key": key, "revision": digest}]}
+    prepare = route + "?assistant_only=1"
+    status = "/moodle-internal/assistant/pdf-status"
+    extract = moodle_pdf._extract
+    ranges = []
+
+    async def fail_once(content, page_range=None, **options):
+        manifest = await extract(content, page_range, **options)
+        if page_range:
+            ranges.append(page_range[0])
+            if len(ranges) == 1:
+                manifest["pages"][0] = {"number": 1, "status": "unreadable", "reason": "page-error"}
+        return manifest
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://fixture") as client:
+        with patch.object(moodle_pdf, "_extract", fail_once):
+            first = await client.post(prepare, content=original, headers=headers)
+            assert first.status_code == 503, first.text
+            assert (await client.post(status, json=payload)).json() == {"ready": []}
+            ranges.clear()
+        async def track(content, page_range=None, **options):
+            if page_range:
+                ranges.append(page_range[0])
+            return await extract(content, page_range, **options)
+        with patch.object(moodle_pdf, "_extract", track):
+            second = await client.post(prepare, content=original, headers=headers)
+        assert second.status_code == 200 and second.json() == {"prepared": True}
+        assert (await client.post(status, json=payload)).json() == {"ready": [key]}
+    assert ranges == [1], ranges
+    print(json.dumps({"phase": "page-error retry", "initial": first.status_code,
+                      "retry": second.status_code, "extracted_starts": ranges}))
+
+
 async def checkpoint_phase(phase, document):
     moodle_pdf.PAGE_CACHE = document.parent / "test-ranges.sqlite3"
     with document.open("rb") as stream:
@@ -125,8 +166,10 @@ else:
     original = subprocess.check_output(["docker", "exec", "moodleplus-entry-web", "cat",
         f"/var/www/moodledata/filedir/{digest[:2]}/{digest[2:4]}/{digest}"])
     assert hashlib.sha1(original).hexdigest() == digest
-    asyncio.run(run(original))
     with TemporaryDirectory() as work:
+        moodle_pdf.PAGE_CACHE = Path(work) / "stream.sqlite"
+        asyncio.run(run(original))
+        asyncio.run(retry_failed_page(original, Path(work)))
         document = Path(work) / "original.pdf"
         document.write_bytes(original)
         script = str(Path(__file__).resolve())

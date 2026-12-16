@@ -95,8 +95,10 @@ def range_checkpoint(key, first, last, manifest=None):
 
 def attachment_checkpoint(notebook, source, revision, manifest=None, *, status_only=False):
     """Reuse prepared bytes only within their authenticated notebook and source binding."""
+    # Older attachment snapshots could include transient page errors. Keep the
+    # independent successful page ranges so the next request can reuse them.
     namespace = (os.environ.get("SURREAL_NAMESPACE", ""), os.environ.get("SURREAL_DATABASE", ""),
-                 PROFILE, notebook, source, revision)
+                 "attachment-v2", PROFILE, notebook, source, revision)
     key = hashlib.sha256(json.dumps(namespace).encode()).digest()
     try:
         PAGE_CACHE.parent.mkdir(parents=True, exist_ok=True)

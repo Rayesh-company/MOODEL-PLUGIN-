@@ -64,15 +64,15 @@ async def prepare_moodle_pdf_stream(
             if not hmac.compare_digest(revision.hexdigest(), x_moodle_source_digest):
                 raise HTTPException(409)
             manifest = await extract_verified_file(path, content_digest.digest())
-            if (x_moodle_pdf_notebook is not None and not manifest.get("issue")
-                    and not any(p.get("reason") == "interrupted" for p in manifest["pages"])):
+            retryable = manifest.get("issue") == "interrupted" or any(
+                page.get("reason") in {"interrupted", "page-error"} for page in manifest["pages"]
+            )
+            if x_moodle_pdf_notebook is not None and not manifest.get("issue") and not retryable:
                 cached = await asyncio.to_thread(attachment_checkpoint, x_moodle_pdf_notebook,
                                                  x_moodle_pdf_source, x_moodle_source_digest, manifest)
                 manifest["preparedForAssistant"] = bool(cached)
             if assistant_only:
                 if not manifest.get("preparedForAssistant"):
-                    interrupted = (manifest.get("issue") == "interrupted" or
-                                   any(p.get("reason") == "interrupted" for p in manifest["pages"]))
-                    raise HTTPException(503 if interrupted else 422)
+                    raise HTTPException(503 if retryable else 422)
                 return {"prepared": True}
             return manifest
