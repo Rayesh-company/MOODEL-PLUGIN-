@@ -4,6 +4,11 @@ define('MOODLE_INTERNAL', true);
 $plugin = $argv[1] ?? dirname(__DIR__) . '/plugins/mod/mpassistant';
 require_once $plugin . '/classes/conversation_history.php';
 $labels = require $plugin . '/labels.php';
+foreach (['fa', 'en', 'ar'] as $language) {
+    if (empty($labels[$language]['nomaterials']) || $labels[$language]['nomaterials'] === $labels[$language]['inactive']) {
+        throw new RuntimeException('Missing localized notice for a new conversation without accessible materials');
+    }
+}
 $scope = ['file:1' => ['revision' => str_repeat('c', 40)]];
 foreach (['provider_quota', 'provider_unavailable', 'verified_excerpt_only', 'scan_needs_review', 'private_error'] as $notice) {
     $response = ['answer' => '', 'notice' => $notice, 'citations' => []];

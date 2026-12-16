@@ -62,7 +62,7 @@ try {
     } else {
         $scope = assistant::scope($access);
         if (!$scope) {
-            $problem = $t['inactive'];
+            $problem = $thread === '' || $thread === 'new' ? $t['nomaterials'] : $t['inactive'];
         } else {
             $threads = $preview ? $preview->recent($scope) : conversation_history::recent($instance, $scope);
             if ($thread === '') {
