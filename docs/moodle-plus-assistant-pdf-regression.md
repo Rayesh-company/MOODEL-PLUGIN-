@@ -2,6 +2,17 @@
 
 Use the [local Gemma 2 test instructions](moodle-plus-assistant-local-tests.md) for a repeatable learner replay without paid API requests.
 
+The original attachment can also be benchmarked directly from an authorized local copy. The test checks its SHA-1 and creates a fresh page cache before timing extraction. Omit `--pdf` to read the same attachment from the Moodle fixture.
+
+```powershell
+python -c "import pathlib,subprocess,sys; pathlib.Path(sys.argv[1]).write_bytes(subprocess.check_output(['git','show','2eba286:gateway/overlay/moodle_pdf_worker.py']))" "$baseline"
+python tests/moodle_plus_pdf_real.py "$export" "$baseline" --pdf "$incidentPdf"
+```
+
+Set `$baseline` to a new temporary file, `$export` to the patched application export and `$incidentPdf` to the saved incident PDF. The `2eba286` worker predates the ingestion and equation fixes. The later `edd1308` baseline below isolates the equation changes.
+
+Both input paths produced the same extraction and citation results in the local run. The current reader located text on 100 pages and produced all 31 outline citations. The older worker retained control characters on 95 pages. The current reader retained none. A single cold run took 1.00 seconds, compared with 0.56 seconds for the older worker. The cached read took 8.5 milliseconds.
+
 This plan covers shared PDF preparation, source revision checks, indexing, assistant answers and student citations. Use the same binaries and model settings for comparable cold and warm runs. The localhost pilot uses protected streaming for teacher and student attachments up to 100 MiB and 500 pages, subject to the site's request limits.
 
 ## Fixed real inputs

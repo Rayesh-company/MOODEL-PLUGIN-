@@ -1,4 +1,5 @@
 """Benchmark the exact electronics attachment against the previous and current workers."""
+import argparse
 import asyncio
 import base64
 import collections
@@ -13,7 +14,14 @@ import time
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-build, baseline = [Path(arg).resolve() for arg in sys.argv[1:]]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("export", type=Path)
+parser.add_argument("baseline", type=Path)
+parser.add_argument("--pdf", type=Path, help="Local copy of the exact incident PDF")
+args = parser.parse_args()
+build = args.export.resolve()
+baseline = args.baseline.resolve()
+local_pdf = args.pdf.resolve() if args.pdf else None
 sys.path.insert(0, str(build))
 # Locked after checking the equation and its highlighted area on the rendered PDF.
 equations = json.loads((Path(__file__).resolve().parent / "fixtures" / "electronics-equations.json").read_text("utf8"))
@@ -24,10 +32,13 @@ from api import moodle_assistant_retrieval as retrieval
 from open_notebook.utils import moodle_pdf
 
 digest = "5e17de2c5e2b6c505ec6cd225ae3f7410b626ae1"
-file = subprocess.check_output(["docker", "exec", "moodleplus-entry-web", "cat",
-    f"/var/www/moodledata/filedir/{digest[:2]}/{digest[2:4]}/{digest}"])
+file = local_pdf.read_bytes() if local_pdf else subprocess.check_output([
+    "docker", "exec", "moodleplus-entry-web", "cat",
+    f"/var/www/moodledata/filedir/{digest[:2]}/{digest[2:4]}/{digest}",
+])
 anchor = "The input and output will continue to duplicate each other until vi reaches 20 V."
-assert hashlib.sha1(file).hexdigest() == digest
+if hashlib.sha1(file).hexdigest() != digest:
+    parser.error("PDF does not match the SHA-1 of the original incident attachment")
 
 
 def metrics(pages):
@@ -232,4 +243,5 @@ async def main():
                       "followup_pages": [p["page"] for p in evidence.parts]}, ensure_ascii=False, indent=2))
 
 
-asyncio.run(main())
+with TemporaryDirectory() as work, patch.object(moodle_pdf, "PAGE_CACHE", Path(work) / "pages.sqlite"):
+    asyncio.run(main())
