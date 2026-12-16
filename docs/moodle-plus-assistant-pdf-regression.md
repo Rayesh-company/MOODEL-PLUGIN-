@@ -205,6 +205,8 @@ To check the upper boundary through the running gateway, use the same excerpt pr
 
 The 500-page test also asks the prepared Assistant for the content of physical page 500, which is an unreviewed scan. It requires the scan review notice and verifies that the request invokes neither retrieval nor generation. Reviewed transcripts and pages with usable native text remain eligible for answers.
 
+For the mixed range 499–500 the benchmark requires all 19 passages of page 499, no unrelated passages and an explicit gap on page 500. The entire benchmark substitutes local guards for semantic scoring and generation and fails on an attempted call. Run the assistant unit suite as well to check the rendered warning in Persian, English and Arabic. In the first development run, the mixed test guarded only generation and the configured embedding service processed a query and 17 distinct passages. The guarded rerun avoided both provider paths.
+
 The same test asks for page 501 of the prepared 500-page PDF. The Assistant must report that the page is outside the file without retrieving passages, invoking a model or returning citations. Moodle preserves the notice in conversation history in Persian, English and Arabic.
 
 The test repeats the boundary check with the range 499–501. Requests for page ranges in Persian, English and Arabic include both endpoints. Unit tests check that figure numbers and voltages elsewhere in the question are kept out of the page range.

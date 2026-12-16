@@ -15,6 +15,7 @@ os.chdir(build)
 from open_notebook.utils import moodle_pdf as pdf
 from api.moodle_assistant_api import router as assistant_router
 from api import moodle_assistant_api as assistant
+from api import moodle_assistant_retrieval as retrieval
 from api.moodle_pdf_api import router as pdf_router
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
@@ -73,6 +74,11 @@ async def stream_attachment(source):
                                              json={**question, "question": "موضوع متن در صفحه ۵۰۱ چیست؟"})
             range_outside = await client.post("/moodle-internal/assistant/ask",
                                               json={**question, "question": "موضوع صفحات ۴۹۹ تا ۵۰۱ چیست؟"})
+        mixed = assistant.Request(**{**question, "question": "موضوع صفحات ۴۹۹ تا ۵۰۰ چیست؟"})
+        evidence = await assistant.passages(mixed)
+        assert evidence.unreadable_scans == (500,)
+        assert {part["page"] for part in evidence.parts} == {499}
+        assert evidence.parts == evidence.corpus and len(evidence.parts) == 19
         assert answer.status_code == 200 and answer.json() == {
             "answer": "", "citations": [], "notice": "scan_needs_review", "usage": [],
         }
@@ -116,5 +122,10 @@ async def benchmark(folder):
                       "located_pages": len(text), "without_native_text": missing}))
 
 
-with tempfile.TemporaryDirectory() as work:
+with tempfile.TemporaryDirectory() as work, \
+        patch.object(retrieval, "semantic_scores", return_value=None) as embeddings, \
+        patch.object(assistant, "provision_langchain_model",
+                     side_effect=AssertionError("unexpected generation")) as generation:
     asyncio.run(benchmark(Path(work)))
+    embeddings.assert_not_awaited()
+    generation.assert_not_called()

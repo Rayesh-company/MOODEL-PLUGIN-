@@ -1093,6 +1093,34 @@ class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["citations"][0]["quote"], quote)
         self.assertEqual(len(result["usage"]), 2)
 
+    async def test_mixed_scan_range_keeps_readable_answer_and_names_unread_page(self):
+        quote = "A thermistor changes resistance with temperature."
+        source = dict(self.source, pages=[
+            {"number": 1, "status": "readable", "text": "Other unrelated content."},
+            {"number": 2, "status": "readable", "text": quote},
+            {"number": 3, "status": "unprocessed", "reason": "ocr-required"},
+        ])
+        model = AsyncMock()
+        model.ainvoke.return_value = AIMessage(content=json.dumps({
+            "answer": quote, "citations": [{"passage": 1, "quote": quote}]}))
+        with patch("api.moodle_assistant_api.published_sources", return_value={"source:weather": source}), \
+                patch("api.moodle_assistant_api.provision_langchain_model", return_value=model):
+            for language, question, warning in [
+                ("en", "Explain pages 2–3", "scan"),
+                ("fa", "صفحات ۲ تا ۳ را توضیح بده", "اسکن"),
+                ("ar", "اشرح الصفحات ٢ إلى ٣", "مسح"),
+            ]:
+                self.request.question = question
+                self.request.language = language
+                response = await ask(self.request)
+                self.assertIn(quote, response["answer"])
+                self.assertIn(warning, response["answer"])
+                self.assertIn("3", response["answer"])
+                self.assertEqual([c["page"] for c in response["citations"]], [2])
+                context = json.loads(model.ainvoke.await_args.args[0][-1].content)
+                self.assertEqual(context["unreadable_scan_pages"], [3])
+        self.assertEqual(model.ainvoke.await_count, 3)
+
     async def test_unreviewed_scan_page_inside_searchable_pdf_returns_scan_notice(self):
         source = dict(self.source, pages=[
             {"number": 1, "status": "readable", "text": "The input voltage measures 10 volts."},

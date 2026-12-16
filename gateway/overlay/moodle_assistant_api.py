@@ -179,6 +179,7 @@ class EvidenceSelection:
     missing_sources: bool = False
     contents: dict | None = None
     substitution: dict | None = None
+    unreadable_scans: tuple[int, ...] = ()
 
 
 class InvalidReview(ValueError):
@@ -484,8 +485,21 @@ async def passages(request, usage=None):
         # A reviewed transcript counts as evidence for its own scanned page.
         scan_pages = {page["number"] for page in pdf_pages if page.get("reason") == "ocr-required"}
         available = {part["page"] for part in result}
-        if requested <= scan_pages - available:
+        missing = requested & (scan_pages - available)
+        if missing and requested.isdisjoint(available):
             raise ImageOnlyEvidence()
+        if missing:
+            # Never fill a gap with an unrelated page from the same PDF.
+            scoped = [part for part in result if part["page"] in requested]
+            selection = await select_passages(request, usage, scoped, {
+                request.documents[0].key: [page for page in pdf_pages if page["number"] in requested]
+            })
+            selection.unreadable_scans = tuple(sorted(missing))
+            return selection
+    return await select_passages(request, usage, result, documents)
+
+
+async def select_passages(request, usage, result, documents):
     if not result:
         if any(page.get("reason") == "ocr-required" for pages in documents.values() for page in pages):
             raise ImageOnlyEvidence()
@@ -498,6 +512,7 @@ async def passages(request, usage=None):
         return review_multiple_sources(request.documents, result, language)
     language = lesson_review(request.question, previous, result) if len(request.documents) == 1 else None
     if language:
+        document_pages = documents.get(request.documents[0].key, [])
         outline = None if any(p.get("reviewed") for p in result) else outline_review(document_pages, result)
         if outline is not None:
             selected, groups = outline
@@ -524,6 +539,13 @@ async def passages(request, usage=None):
         return EvidenceSelection([], substitution=direct)
     if focused := figure_focus(request.question, result):
         return EvidenceSelection(focused, corpus=result)
+    # A single requested page may contain many short lines. Preserve their
+    # original paragraph IDs without embedding them to discard just a few.
+    if (len(request.documents) == 1 and len(result) <= 2 * MAX_RESULTS
+            and len({part["page"] for part in result}) == 1
+            and result[0]["page"] in explicit_pages(request.question)
+            and sum(len(part["text"]) + 64 for part in result) <= CONTEXT_CHARS):
+        return EvidenceSelection(result, corpus=result)
     anchors = prior_evidence(request, result)
     neighbors = nearby_evidence(result, anchors)
     retrieval_context = " ".join(p["text"][:280] for p in anchors[:2]) or previous
@@ -1285,6 +1307,23 @@ def refresh_review_evidence(evidence, missing):
 
 async def generate_answer(request, usage):
     evidence = await passages(request, usage)
+    response = await answer_from_evidence(request, usage, evidence)
+    if evidence.unreadable_scans and response.get("answer"):
+        pages = ", ".join(map(str, evidence.unreadable_scans))
+        warning = {
+            "en": f"These scanned PDF pages need review and are excluded from this answer ({pages}).",
+            "fa": f"این صفحه‌های اسکن‌شده نیاز به بررسی دارند و در پاسخ پوشش داده نشده‌اند ({pages}).",
+            "ar": f"تحتاج صفحات المسح الضوئي هذه إلى مراجعة ولم تشملها الإجابة ({pages}).",
+        }[request.language]
+        combined = warning + "\n\n" + response["answer"]
+        if len(combined) > 6000:
+            # Keep the history replayable without slicing a claim in half.
+            return {"answer": warning, "citations": response["citations"], "notice": "verified_excerpt_only"}
+        response = {**response, "answer": combined}
+    return response
+
+
+async def answer_from_evidence(request, usage, evidence):
     if evidence.contents is not None:
         return evidence.contents
     parts = evidence.parts
@@ -1293,6 +1332,8 @@ async def generate_answer(request, usage):
     context = {"history": [turn.model_dump(exclude={"citations"}) for turn in request.history],
                "question": request.question}
     set_context_passages(context, parts)
+    if evidence.unreadable_scans:
+        context["unreadable_scan_pages"] = evidence.unreadable_scans
     if requested_pages := explicit_pages(request.question):
         context["requested_pages"] = sorted(requested_pages)
         context["excerpt_options"] = excerpt_options(parts, [i for i, p in enumerate(parts, 1)
