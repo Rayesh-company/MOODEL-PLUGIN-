@@ -25,8 +25,8 @@ MAX_INPUT_BYTES = 100 * 1024 * 1024
 MAX_PDF_PAGES = 500
 
 
-def page_panels(image, rtl):
-    """Split a two-page spread only when it has a clear central divider and ink on both sides."""
+def page_panels(image, rtl, spread=False):
+    """Use a dark divider, or a white gutter in a confirmed spread layout."""
     gray = np.asarray(image)
     height, width = gray.shape
     if width < height:
@@ -35,9 +35,24 @@ def page_panels(image, rtl):
     offset = int(band.argmax())
     center = int(width * .43) + offset
     edge = max(4, width // 120)
+    if band[offset] < .65:
+        if not spread:
+            return [("page", (0, 0, width, height))]
+        # A clipped binding often disappears halfway through a scanned book.
+        # Keep all pixels and only split on a near-empty vertical strip.
+        start = int(width * .46)
+        ink = (gray[:, start:int(width * .54)] < 150).mean(axis=0)
+        gaps = np.flatnonzero(ink < .002)
+        if not gaps.size:
+            return [("page", (0, 0, width, height))]
+        gutter = max(np.split(gaps, np.flatnonzero(np.diff(gaps) > 1) + 1), key=len)
+        if len(gutter) < edge:
+            return [("page", (0, 0, width, height))]
+        center = start + int(gutter[len(gutter) // 2])
+        edge = 0
     left = gray[:, :max(center - edge, 1)]
     right = gray[:, center + edge:]
-    if band[offset] < .65 or min((left < 150).mean(), (right < 150).mean()) < .008:
+    if min((left < 150).mean(), (right < 150).mean()) < .008:
         return [("page", (0, 0, width, height))]
     panels = [("left", (0, 0, center - edge, height)), ("right", (center + edge, 0, width, height))]
     return panels[::-1] if rtl else panels
@@ -79,7 +94,8 @@ def ocr_panel(image, box, command, language, timeout, options=(), psm="3"):
                       "region": [round(value, 5) for value in (min(x1), min(y1), max(x2), max(y2))],
                       "lowest_word_confidence": min(score for _, _, score in group)})
         digits = [{"index": i, "digit": text, "region": bounds, "confidence": score}
-                  for i, (text, bounds, score) in enumerate(group) if len(text) == 1 and text in "0123456789"]
+                  for i, (text, bounds, score) in enumerate(group)
+                  if len(text) <= 2 and text.isdecimal()]
         if digits:
             lines[-1]["isolated_digits"] = digits
     return lines
@@ -91,11 +107,12 @@ def check_latin_symbols(image, lines, command, timeout):
     for line in lines:
         words = line["text"].split()
         if (len(words) < 5 or sum(c.isalpha() and "\u0600" <= c <= "\u06ff" for c in line["text"]) < 12
-                or sum(c.isdecimal() for c in line["text"]) != 1):
+                or sum(c.isdecimal() for c in line["text"]) > 4):
             continue
         for item in line.get("isolated_digits", []):
             index = item["index"]
-            if index == 0 or index >= len(words)-1 or words[index] != item["digit"]:
+            if (index == 0 or index >= len(words)-1 or words[index] != item["digit"]
+                    or item["confidence"] >= 95):
                 continue
             if remaining <= 0:
                 return
@@ -114,10 +131,14 @@ def check_latin_symbols(image, lines, command, timeout):
                         return
             if not all(len(rows) == 1 and rows[0]["lowest_word_confidence"] >= 75 for rows in readings):
                 continue
+            # The single-character reader is primary. For the broader class of
+            # non-ASCII and split glyphs require both modes to beat the original.
+            required = readings[:1] if item["digit"].isascii() and len(item["digit"]) == 1 else readings
+            if any(rows[0]["lowest_word_confidence"] <= item["confidence"] for rows in required):
+                continue
             letter = readings[0][0]["text"]
             if (len(letter) == 1 and letter.isascii() and letter.isalpha()
-                    and readings[1][0]["text"] == letter
-                    and readings[0][0]["lowest_word_confidence"] > item["confidence"]):
+                    and readings[1][0]["text"] == letter):
                 words[index] = letter
                 line["alternative_text"] = " ".join(words)
                 line["review_reason"] = "digit-or-latin-letter"
@@ -441,6 +462,25 @@ def vector_arrows(page):
     return found
 
 
+def spread_size(doc):
+    """Require two independent dividers before interpreting whitespace as a binding."""
+    seen = set()
+    for index in range(min(4, len(doc))):
+        try:
+            with closing(doc[index]) as page:
+                width, height = page.get_size()
+                if width <= height:
+                    continue
+                with render(page) as sample:
+                    if len(page_panels(sample, False)) == 2:
+                        if sample.size in seen:
+                            return sample.size
+                        seen.add(sample.size)
+        except (pdfium.PdfiumError, ValueError):
+            continue
+    return None
+
+
 def scan(pdf, pages, command, language, timeout, toc_pages=(), digit_font=None, check_latin=False):
     if pdf.stat().st_size > MAX_INPUT_BYTES:
         raise ValueError("PDF exceeds the preparation limit")
@@ -450,6 +490,8 @@ def scan(pdf, pages, command, language, timeout, toc_pages=(), digit_font=None, 
     with closing(pdfium.PdfDocument(pdf)) as doc:
         if len(doc) > MAX_PDF_PAGES or not all(1 <= n <= len(doc) for n in pages):
             raise ValueError("Requested PDF page is out of bounds")
+        spread = spread_size(doc)
+        rtl = any(lang in language.split("+") for lang in ("fas", "ara", "urd", "heb"))
         for number in pages:
             entry = {"pdf_page": number, "panels": [], "status": "needs_review"}
             result["pages"].append(entry)
@@ -460,7 +502,7 @@ def scan(pdf, pages, command, language, timeout, toc_pages=(), digit_font=None, 
                         entry["directed_link_candidates"] = directed_links(page)
                     except (pdfium.PdfiumError, ValueError, OverflowError):
                         entry["diagram_status"] = "incomplete"
-                    panels = page_panels(image, any(lang in language.split("+") for lang in ("fas", "ara", "urd", "heb")))
+                    panels = page_panels(image, rtl, spread=image.size == spread)
                     for side, box in panels:
                         lines = ocr_panel(image, box, command, language, timeout)
                         if number not in toc_pages:

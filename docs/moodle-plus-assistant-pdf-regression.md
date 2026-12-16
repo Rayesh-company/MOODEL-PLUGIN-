@@ -218,6 +218,16 @@ An answer to an explicit page question must cite a requested page whenever it dr
 * On the 94-page Persian fixture, 40 fresh worker runs gave p95 first-page time of 0.313 seconds and p95 full extraction time of 0.750 seconds.
 * On the original 100-page electronics PDF, all pages had text and locations, with 83 retaining partial-content warnings. The restarted pilot returned 31 ordered citations from a v10 upload, including all 26 numbered sections. The review returned provider_quota with five excerpts. The live conversation remains an open release check.
 
+## Two-page scan order and Latin symbols
+
+Run the following command against the 40-page Persian electronics scan with the paired Persian and English models listed above. The external command must be a local Tesseract executable. The last arguments show a WSL example.
+
+```powershell
+python tests/moodle_plus_scan_symbols.py "$pdf" wsl.exe -d Ubuntu -- env TESSDATA_PREFIX=/path/to/paired-models tesseract
+```
+
+Visual inspection showed two printed pages on every physical page. A dark divider alone identified 17 of 40 spreads. The draft reader now checks the first four pages for two matching layouts with dividers before treating a clear central strip as a gutter on matching pages. The geometric test identified 40 of 40. It uses stubbed OCR for that count. Separate local OCR checks require right-to-left panel order and distinct phrases on physical page 17, plus four Latin label suggestions on page 16. The printed labels read P then N at the end of printed page 24 and N then P at the start of page 25. Preserve original readings and keep the draft unverified. Disagreement, weak confidence or another digit must leave the suggestion empty. The page 17 sample still contains ambiguous symbols. These results do not qualify automatic transcription.
+
 ## Directed links in offline OCR drafts
 
 Run `python tests/moodle_plus_pdf_links.py "01-Introduction to SE.pdf" "02-D&A Principles.pdf" "فصل دوم (1).pdf"` with the original files. The test verifies file hashes and compares directed node pairs against manually checked regions on eight pages. All 46 links matched, and three control pages produced no links. Run `python tests/moodle_plus_pdf_arrows.py` separately to check arrowheads on the electronics book.
