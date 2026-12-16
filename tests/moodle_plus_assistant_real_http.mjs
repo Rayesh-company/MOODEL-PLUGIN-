@@ -4,7 +4,12 @@ import { readFile } from 'node:fs/promises';
 import { login } from './fixtures/moodle_login.mjs';
 
 const [profile = 'electronics', origin = 'http://127.0.0.1:18880', username = 'student.a', activityId] = process.argv.slice(2);
+const outlineQuestion = 'موضوعات اصلی جزوه را به ترتیب و با شمارهٔ صفحه فهرست کن.';
 const configs = {
+  outline_only: {
+    cmid: 165,
+    questions: [outlineQuestion],
+  },
   equations: {
     cmid: 165,
     questions: ['در صفحه ۵۹ با استفاده از رابطه ۴٫۴ مقدار جریان IBQ چطور محاسبه شده است؟',
@@ -12,7 +17,7 @@ const configs = {
   },
   contents: {
     cmid: 165,
-    questions: ['موضوعات اصلی جزوه را به ترتیب و با شمارهٔ صفحه فهرست کن.',
+    questions: [outlineQuestion,
                 'در صفحه ۴، در مدار شکل ۲٫۱۱۹، وقتی ورودی به ۲۰ ولت می‌رسد چه اتفاقی می‌افتد؟'],
   },
   electronics: {
@@ -128,13 +133,14 @@ if (profile === 'equations') {
   assert.ok(voltage.citations.some(({quote}) => quote.includes('−6.13 V')));
   process.exit(0);
 }
-if (profile === 'contents') {
+if (profile === 'contents' || profile === 'outline_only') {
   const [outline, followup] = results;
   assert.deepEqual([...outline.answer.matchAll(/صفحه (\d+) —/gu)].map(match => Number(match[1])),
     [1, 2, 5, 8, 14, 23, 23, 24, 24, 26, 30, 31, 38, 39, 41, 45, 47, 49, 51, 54, 54, 55, 57, 64, 68, 76, 79, 85, 91, 96, 99]);
   assert.equal(outline.citations.length, 31);
   assert.ok(outline.citations.every(({ quote }) => outline.answer.includes(quote)));
   assert.match(outline.citations.at(-1).quote, /4\.11 PNP TRANSISTORS/);
+  if (profile === 'outline_only') process.exit(0);
   assert.ok(followup.citations.some(({ quote }) => /Z2.*turn on/i.test(quote)));
   assert.match(followup.answer, /Z[۲2]/i);
   assert.match(followup.answer.normalize("NFD").replace(/\p{M}/gu, ""), /روشن|هدایت|فعال|وارد حالت زنر|شکست/);
