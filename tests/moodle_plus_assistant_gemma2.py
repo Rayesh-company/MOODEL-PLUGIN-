@@ -16,7 +16,9 @@ from unittest.mock import patch
 PORT = 19434
 MODEL = "gemma2:9b" if "--9b" in sys.argv else "gemma2:2b"
 WEIGHTS = "197a32965d4b1105faf060417baa899e193fb73cd401f42ec9295234d5553d79"
-SHA = "5e17de2c5e2b6c505ec6cd225ae3f7410b626ae1"
+FA94 = "--fa94" in sys.argv
+SHA = "1c1f968f9b4918d27f51497dd769ea625a56f73d" if FA94 else "5e17de2c5e2b6c505ec6cd225ae3f7410b626ae1"
+SOURCE = "file:126" if FA94 else "file:137"
 FOLLOW = "تنظیم‌کنندهٔ زنری رو بیشتر توضیح بده"
 REVIEW = "مهم‌ترین نکته‌های درس را برای مرور کوتاه خلاصه کن."
 OUTLINE = "موضوعات اصلی جزوه را به ترتیب و با شمارهٔ صفحه فهرست کن."
@@ -86,8 +88,8 @@ async def prepare(emb, pdf, cache):
     from open_notebook.utils import moodle_pdf
     started = time.monotonic()
     pages = (await moodle_pdf.extract(pdf))["pages"]
-    assert len(pages) == 100
-    texts = list(dict.fromkeys(p["text"] for p in assistant.pdf_chunks("file:137", pages)))
+    assert len(pages) == (94 if FA94 else 100)
+    texts = list(dict.fromkeys(p["text"] for p in assistant.pdf_chunks(SOURCE, pages)))
     import numpy as np
     signature = hashlib.sha256(json.dumps(texts).encode()).hexdigest()
     cache.mkdir(parents=True, exist_ok=True)
@@ -107,7 +109,7 @@ async def prepare(emb, pdf, cache):
 
 def original():
     data = subprocess.check_output(["docker", "exec", "moodleplus-entry-web", "cat",
-                                    f"/var/www/moodledata/filedir/5e/17/{SHA}"])
+                                    f"/var/www/moodledata/filedir/{SHA[:2]}/{SHA[2:4]}/{SHA}"])
     if hashlib.sha1(data).hexdigest() != SHA:
         raise ValueError("Unexpected incident attachment")
     return data
@@ -380,6 +382,8 @@ async def serve(api, original_pages, notebook, cache):
 
 
 async def run():
+    if FA94 and "--serve" not in sys.argv:
+        raise SystemExit("Use --fa94 with --serve for the Moodle learner replay")
     build, python, model_dir, cache = map(lambda x: Path(x).resolve(), sys.argv[1:5])
     script = Path(__file__).resolve()
     pdf = original()
@@ -397,16 +401,19 @@ async def run():
             retrieval.VECTOR_STORE = Path(work) / "vectors.sqlite"
             emb = Embeddings(process)
             original_pages = await prepare(emb, pdf, cache)
-            doc = dict(key="file:137", kind="pdf", revision=SHA, data=base64.b64encode(pdf).decode())
+            doc = dict(key=SOURCE, kind="pdf", revision=SHA, data=base64.b64encode(pdf).decode())
             def request(question, history=()):
                 return assistant.Request(notebook="notebook:benchmark", documents=[doc],
                                          history=list(history), question=question)
             with patch.object(retrieval, "model_manager", emb):
-                evidence = await assistant.passages(request(FOLLOW))
+                evidence = await assistant.passages(request("What is a convolutional neural network (CNN)?" if FA94 else FOLLOW))
                 pages = [p["page"] for p in evidence.parts]
                 print("standalone retrieval", pages, "queries", emb.queries, flush=True)
                 assert emb.queries == 1 and len(retrieval._vectors) == len(emb.documents)
-                assert 1 in pages[:5] and 4 in pages[:5]
+                if FA94:
+                    assert 59 in pages[:5] or 66 in pages[:5]
+                else:
+                    assert 1 in pages[:5] and 4 in pages[:5]
                 if "--serve" in sys.argv:
                     await serve(assistant, original_pages, sys.argv[sys.argv.index("--serve")+1], cache)
                 elif "--prepare" not in sys.argv:

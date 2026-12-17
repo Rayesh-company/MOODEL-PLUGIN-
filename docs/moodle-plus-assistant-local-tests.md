@@ -61,6 +61,33 @@ The old excerpt selector ranked equations and previously used text before removi
 
 The separate standalone figure test exposed a different failure. The generated event was correct but the selected excerpt described the earlier 10 V case. When a figure has a continuation and the citation lacks named components, require a unique candidate with all components and the exact requested values in the same source, page and paragraph. Submit it with its continuation to the answer verifier. The direct shared-prompt replay then passed all six checks with 6 local calls, 6,375 input tokens and 495 output tokens.
 
+### Persian handout replay
+
+Use the isolated setup below in a fresh session. Replace the server command with `python $test @inputs --9b --fa94 --serve $book` and use `fa94` in place of `electronics` in the fixture seed command. Check revision `1c1f968f9b4918d27f51497dd769ea625a56f73d`. The server verifies all 94 pages, uses local vectors, checks retrieval for an English CNN query and refuses any other attachment. The local model and service ports are unchanged.
+
+Run the following instead of the four electronics conversations. The HTTP test checks each point and its original quote against themes independently checked on the rendered pages. Keep the saved results private.
+
+```powershell
+node $http fa94 $site student.a $activity > "$cache/fa94.ndjson"
+if ($LASTEXITCODE) { throw "FA94 conversation failed" }
+docker exec $container php $fixture revoke $tag
+if ($LASTEXITCODE) { throw "Withdrawal failed" }
+node $http revoked $site student.a "$cache/fa94.ndjson"
+if ($LASTEXITCODE) { throw "Evidence still visible" }
+docker exec $container php $fixture clean $tag
+```
+
+| Page | Required evidence |
+|---|---|
+| 9 | Computational intelligence and intelligent agents |
+| 26 | The activation function and output limits |
+| 34 | Adjusting neuron parameters to match the desired output |
+| 50 | Backpropagation and gradients |
+| 59 | Convolutional networks and image processing |
+| 94 | More diverse features, and the explicit exception to immediate pooling |
+
+On 16 December 2026 the initial test missed the fifth theme, accepted a question as support for a false claim and returned HTTP 422 for a question about a satellite. The corrected replay returned five points, answered follow-ups in Persian and English, rejected mandatory immediate pooling and withheld an unrelated date. All seven citations opened and access was withdrawn. The four turns dropped from 12 to 8 local calls, from 34,522 to 7,671 input tokens and from 1,937 to 354 output tokens. These counts exclude embedding and warmup. This measures a specific handout and model.
+
 ### Setup
 
 Load the pilot's existing local database and API password settings. Supply a disposable test notebook ID as `$book`. Use a separate test ingress with the same Moodle site and gateway secrets. Point its course API to `http://127.0.0.1:19436`. Start the isolated server in its own shell.

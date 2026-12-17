@@ -60,7 +60,12 @@ const configs = {
   },
   fa94: {
     cmid: 159,
-    questions: ['مهم‌ترین نکته‌های درس را برای مرور کوتاه خلاصه کن.'],
+    questions: [
+      'مهم‌ترین نکته‌های درس را برای مرور کوتاه خلاصه کن.',
+      'در شبکهٔ CNN چرا تعداد فیلترها بیشتر می‌شود؟ طبق صفحه ۹۴ توضیح بده.',
+      'On page 94, must every convolutional layer be followed immediately by pooling? Explain.',
+      'طبق صفحه ۹۴ تاریخ دقیق پرتاب اولین ماهواره چه روزی بود؟',
+    ],
   },
 };
 if (profile === 'revoked') {
@@ -195,6 +200,26 @@ if (profile === "adaptive") {
 }
 assert.equal(results[0].citations.length, 5, 'Review covers all five groups with citations');
 assert.doesNotMatch(results[0].answer, /پوشش داده نشد/);
+if (profile === 'fa94') {
+  const [review, filters, pooling, unknown] = results;
+  const normalize = s => s.replaceAll('ي', 'ی').replaceAll('ك', 'ک').replaceAll('\u200c', ' ');
+  const themes = [/عامل.*هوشمند/, /فعال.*خروجی/, /نورون.*(?:خروجی|پیش بینی)/,
+    /انتشار.*گرادیان/, /کانولوشن.*تصاویر/];
+  const points = [...normalize(review.answer).matchAll(/^\d+\. (.+)$/gm)];
+  assert.equal(points.length, themes.length);
+  themes.forEach((theme, i) => {
+    assert.match(points[i][1], theme);
+    assert.match(normalize(review.citations[i].quote), theme);
+  });
+  assert.match(normalize(filters.answer), /ویژگی.*(?:متنوع|گوناگون)/);
+  assert.ok(filters.citations.some(c => /ویژگی.*متنوع/.test(normalize(c.quote))));
+  assert.match(pooling.answer, /\b(no|not|isn't|needn't)\b/i);
+  assert.match(pooling.answer, /multiple|several|consecutive/i);
+  assert.ok(pooling.citations.some(c => /خیر.*چند.*لایه/.test(normalize(c.quote))));
+  assert.equal(unknown.citations.length, 0);
+  assert.match(unknown.answer, /پاسخ روشنی پیدا نشد/);
+  assert.doesNotMatch(unknown.answer, /1957|۱۹۵۷/);
+}
 if (profile === 'electronics') {
   const followup = results[1];
   assert.match(followup.answer.normalize('NFKD').replace(/\p{M}/gu, ''), /[زذ]ی?نر/);

@@ -21,6 +21,37 @@ from langchain_core.messages import AIMessage
 
 
 class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
+    async def test_faq_requires_the_answer_and_independent_verification(self):
+        from api.moodle_assistant_api import check_page_answer, faq_options, UnverifiedQuestion
+        question = "Must the sample always be filtered?"
+        pair = question + " No, filtering is optional."
+        part = dict(key="file:3", page=3, paragraph=1,
+                    text="FAQ \uf0fc " + pair + " • When can the experiment begin? After calibration.")
+        self.assertEqual(faq_options([part])["1"][0], pair)
+        req = self.request.model_copy(update={"question": "On page 3, is filtering always required?"})
+        model = AsyncMock()
+        result = {"answer": "It is required.", "citations": [{"page": 3, "quote": question}]}
+        with self.assertRaisesRegex(UnverifiedQuestion, "question_without_answer"):
+            await check_page_answer(model, req, [part], result, [])
+        model.ainvoke.assert_not_awaited()
+        result["citations"][0]["quote"] = pair
+        model.ainvoke.return_value = AIMessage(content='{"status":"unsupported"}')
+        with self.assertRaisesRegex(UnverifiedQuestion, "unsupported"):
+            await check_page_answer(model, req, [part], result, [])
+        model.ainvoke.assert_awaited_once()
+
+    def test_slide_definition_retains_agent_term_and_original_spelling_in_citation(self):
+        from api.moodle_assistant_api import slide_review_choices, translated_review_output
+        quote = "هوش محاسباتي، مطالعه طراحي عامل هاي هوشمند است"
+        text = f"مقدمه \uf0fc{quote} مدرس: نمونه"
+        parts = [dict(key="file:3", page=3, paragraph=1, text=text, locations=[(0, len(text), [1,2,3,4])])]
+        choices = slide_review_choices(EvidenceSelection(parts, "fa", ((1,),)))
+        output = translated_review_output('{"1":"هوش محاسباتی مطالعه اجزای هوشمند است."}', choices)
+        point, = json.loads(output)["points"]
+        self.assertIn("عامل", point["explanation"])
+        self.assertEqual(point["citation"]["quote"], quote)
+        self.assertEqual(json.loads(translated_review_output('{"1":""}', choices))["points"], [])
+
     def test_only_the_damaged_numbered_equation_gets_a_warning(self):
         from api.moodle_assistant_api import damaged_equation_answer
         rows = ["P = x + \ufffd", "(7.31)", "Q = a + b", "(7.32)"]
