@@ -6,7 +6,8 @@ import { getWorkspaceLanguage } from '@/lib/locales'
 import { Button } from '@/components/ui/button'
 import { MoodleQuiz, quizTransformation, type QuizSource } from './MoodleQuiz'
 import { moodleQuizLabels } from './MoodleQuizFields'
-import { MoodleToolPicker } from './MoodleToolPicker'
+import { MoodleAssistant } from './MoodleAssistant'
+import { assistantTool, MoodleToolPicker } from './MoodleToolPicker'
 import { MarkdownRenderer } from '@/components/ui/markdown-renderer'
 import { studyTitle, MoodleStudyOutput } from './MoodleStudyOutput'
 import { SaveToMoodleDialog } from '@/components/sources/SaveToMoodleDialog'
@@ -20,7 +21,7 @@ import type { LinkedCourseFile } from '@/components/sources/MoodleFiles'
 const sourceBytesLimit = 262144
 const strings = {
   'en-US': {
-    run: 'Run Transformation', results: 'Transformation results', description: 'Select Moodle sources and an approved Transformation.',
+    open: 'Open beside chat', run: 'Notebook tools', results: 'Transformation results', description: 'Choose a tool, then select your materials.',
     sources: 'Moodle sources', transformation: 'Transformation', choose: 'Choose a Transformation', generate: 'Generate',
     cancel: 'Cancel', saveToMoodle: 'Save to Moodle', running: 'Generating…', loading: 'Loading…', download: 'Download',
     failed: 'The Transformation could not finish. You can try again with the same selections.',
@@ -29,7 +30,7 @@ const strings = {
     tooLarge: 'Select up to eight files and a total of 256 KiB of text.',
   },
   fa: {
-    run: 'اجرای تبدیل محتوا', results: 'نتیجه‌های تبدیل محتوا', description: 'منابع مودل و یکی از روش‌های تأییدشدهٔ تبدیل محتوا را انتخاب کنید.',
+    open: 'باز کردن کنار گفت‌وگو', run: 'ابزارهای دفترچه', results: 'نتیجه‌های تبدیل محتوا', description: 'ابزار را انتخاب کنید و سپس منابع را مشخص کنید.',
     sources: 'منابع مودل', transformation: 'تبدیل محتوا', choose: 'یک روش تبدیل انتخاب کنید', generate: 'تولید',
     cancel: 'انصراف', saveToMoodle: 'ذخیره در مودل', running: 'در حال تولید…', loading: 'در حال بارگیری…', download: 'دریافت',
     failed: 'تبدیل کامل نشد. می‌توانید با همین انتخاب‌ها دوباره تلاش کنید.',
@@ -38,7 +39,7 @@ const strings = {
     tooLarge: 'حداکثر هشت فایل با مجموع ۲۵۶ کیبی‌بایت متن انتخاب کنید.',
   },
   ar: {
-    run: 'تشغيل تحويل المحتوى', results: 'نتائج تحويل المحتوى', description: 'اختر مصادر مودل وطريقة تحويل معتمدة.',
+    open: 'فتح بجوار المحادثة', run: 'أدوات الدفتر', results: 'نتائج تحويل المحتوى', description: 'اختر الأداة ثم المصادر.',
     sources: 'مصادر مودل', transformation: 'تحويل المحتوى', choose: 'اختر طريقة تحويل', generate: 'إنشاء',
     cancel: 'إلغاء', saveToMoodle: 'الحفظ في مودل', running: 'جارٍ الإنشاء…', loading: 'جارٍ التحميل…', download: 'تنزيل',
     failed: 'تعذّر إكمال التحويل. يمكنك المحاولة مجددًا بالاختيارات نفسها.',
@@ -91,6 +92,7 @@ export function MoodleTransformations({ notebook, files, sources = [], language 
   const [recordings, setRecordings] = useState<Record<number, MediaSelection | undefined>>({})
   const [queueToken, setQueueToken] = useState('')
   const [transformationId, setTransformationId] = useState('')
+  const assistantSelected = transformationId === assistantTool
   const quizSelected = transformationId === quizTransformation
   const [activeOutput, setActiveOutput] = useState<Output | null>(null)
   const [exportOutput, setExportOutput] = useState<Output | null>(null)
@@ -167,18 +169,17 @@ export function MoodleTransformations({ notebook, files, sources = [], language 
   const errors: Partial<Record<number, string>> = { 404: text.unavailable, 409: text.edited, 413: text.tooLarge, 422: mediaText.changed, 503: moodlePdfLabels(language).busy }
   const errorMessage = run.error instanceof TransformationError ? errors[run.error.status] ?? text.failed : text.failed
 
-  if (!eligible.length && !sources.length && !rows.length && !dialogOpen && !activeOutput && !exportOutput) return null
 
   return (
     <section className="mb-3 space-y-2" aria-label={text.results}>
-      {(!!eligible.length || !!sources.length) && <Button variant="outline" size="sm" disabled={run.isPending} onClick={() => {
-        if (!eligible.length) setTransformationId(quizTransformation)
+      <Button variant="outline" size="sm" disabled={run.isPending} onClick={() => {
+        setTransformationId('')
         run.reset()
         setPdfs({})
         setRecordings({})
         setSelectedSources(selected.map(file => file.id))
         setDialogOpen(true)
-      }}>{text.run}</Button>}
+      }}>{text.run}</Button>
       {!!queueToken && <p role="status" className="text-sm text-muted-foreground">{
         queued.isError || queued.data?.phase === 'failed' ? mediaText.queueFailed
           : queued.data?.phase === 'complete' ? mediaText.queueDone : mediaText.queueActive
@@ -200,14 +201,21 @@ export function MoodleTransformations({ notebook, files, sources = [], language 
           </DialogHeader>
           <div className="min-h-0 space-y-4 overflow-y-auto p-0.5">
             {definitions.isPending && <p role="status">{text.loading}</p>}
-            {definitions.isSuccess && <MoodleToolPicker profiles={eligible.length ? definitions.data : []}
+            {definitions.isSuccess && <MoodleToolPicker profiles={definitions.data}
               quiz={{ id: quizTransformation, title: moodleQuizLabels(language).generator }} selected={[transformationId]}
               language={language} label={text.transformation} disabled={run.isPending}
               onChange={ids => setTransformationId(ids[0])} />}
             {definitions.isError && <p role="alert" className="text-sm text-destructive">{text.failed}</p>}
-            {quizSelected ? <MoodleQuiz key={notebook} notebook={notebook} sources={sources} files={files}
+            {assistantSelected ? <MoodleAssistant books={[notebook]} language={language} /> : quizSelected ? <MoodleQuiz key={notebook} notebook={notebook} sources={sources} files={files}
               sesskey={outputs.data?.sesskey} language={language} /> : <>
-            <fieldset className="min-w-0 space-y-1 overflow-y-auto max-h-[32dvh]">
+            {!!sources.length && <div className="space-y-2">
+              <h3 className="text-sm font-medium">{moodleQuizLabels(language).notebook}</h3>
+              {sources.map(item => <a key={item.id} className="block rounded-lg border p-3 text-primary hover:underline"
+                href={moodlePrefix + '/sources/' + encodeURIComponent(item.id) + '?tool=' + encodeURIComponent(transformationId) + '&book=' + encodeURIComponent(notebook)}>
+                <bdi>{item.title || item.id}</bdi> · {text.open}
+              </a>)}
+            </div>}
+            {!!eligible.length && <fieldset className="min-w-0 space-y-1 overflow-y-auto max-h-[32dvh]">
               <legend className="text-sm font-medium">{text.sources}</legend>
               {eligible.map(file => (
                 <div key={file.id} className="space-y-2 rounded-md border p-2">
@@ -230,7 +238,7 @@ export function MoodleTransformations({ notebook, files, sources = [], language 
                       onSelect={selection => setRecordings(values => ({ ...values, [file.id]: selection }))} />}
                 </div>
               ))}
-            </fieldset>
+            </fieldset>}
             {exceedsLimit && <p role="alert" className="text-sm text-destructive">{text.tooLarge}</p>}
             {missingSources && <p role="alert" className="text-sm text-destructive">{text.unavailable}</p>}
             {run.isError && <p role="alert" className="text-sm text-destructive">{errorMessage}</p>}
@@ -238,7 +246,7 @@ export function MoodleTransformations({ notebook, files, sources = [], language 
           </div>
           <DialogFooter className="flex-row flex-wrap justify-end border-t pt-3">
             <Button variant="outline" onClick={() => setDialogOpen(false)}>{text.cancel}</Button>
-            {!quizSelected && <Button disabled={!selected.length || missingSources || exceedsLimit || pdfSelections.length !== selectedPdfs.length || mediaSelections.length !== selectedRecordings.length || !definitions.data?.some(item => item.id === transformationId && !item.quiz_profile) || !outputs.data?.sesskey || run.isPending} onClick={() => run.mutate()}>
+            {!assistantSelected && !quizSelected && !!eligible.length && <Button disabled={!selected.length || missingSources || exceedsLimit || pdfSelections.length !== selectedPdfs.length || mediaSelections.length !== selectedRecordings.length || !definitions.data?.some(item => item.id === transformationId && !item.quiz_profile) || !outputs.data?.sesskey || run.isPending} onClick={() => run.mutate()}>
               {run.isPending ? text.running : willQueue ? mediaText.queue : text.generate}
             </Button>}
           </DialogFooter>

@@ -45,3 +45,30 @@ it('offers the quiz next to flashcards and only enables generation with a ready 
   expect(generate.disabled).toBe(false)
   expect(screen.getAllByRole('checkbox')).toHaveLength(8)
 })
+
+it('offers the same tools for notebook uploads and opens the authorized Moodle assistant form', async () => {
+  const assistant = '/course/modedit.php?add=mpassistant&mpbook=notebook%3Abook'
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ outputs: [], files: [], assistant, sesskey: 'session' })))
+  render(<QueryClientProvider client={new QueryClient()}>
+    <MoodleTransformations language="fa" notebook="notebook:book" files={[]}
+      sources={[{ id: 'source:a', title: 'Chapter A' }]} />
+  </QueryClientProvider>)
+  fireEvent.click(screen.getByRole('button'))
+  fireEvent.click(await screen.findByText('فلش‌کارت'))
+  expect(screen.getByText('Chapter A').closest('a')?.href).toContain('tool=transformation%3Amoodle_flashcards')
+  expect(screen.getByText('آزمون‌ساز هوش مصنوعی')).toBeTruthy()
+  fireEvent.click(screen.getByText('دستیار دانشجو'))
+  expect((await screen.findByRole('link')).getAttribute('href')).toBe(assistant)
+  expect(screen.queryByText('تولید')).toBeNull()
+})
+
+it('does not invent an assistant link when Moodle withholds the capability', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ outputs: [], files: [], assistant: null })))
+  render(<QueryClientProvider client={new QueryClient()}>
+    <MoodleTransformations language="en-US" notebook="notebook:book" files={[]} />
+  </QueryClientProvider>)
+  fireEvent.click(screen.getByRole('button'))
+  fireEvent.click(await screen.findByText('Student assistant'))
+  expect(await screen.findByText(/Assistant creation is unavailable/)).toBeTruthy()
+  expect(screen.queryByRole('link')).toBeNull()
+})

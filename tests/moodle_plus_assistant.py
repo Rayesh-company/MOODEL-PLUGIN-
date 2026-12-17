@@ -21,6 +21,21 @@ from langchain_core.messages import AIMessage
 
 
 class StudentAssistantTests(unittest.IsolatedAsyncioTestCase):
+    async def test_long_pdf_without_page_map_is_available_only_as_bounded_text(self):
+        from api.moodle_assistant_api import published_sources, LIMIT, UNINDEXED_PDF_LIMIT
+        source = {"id": "source:weather", "asset": {"file_path": "lesson.PDF"}, "full_text": "x" * (LIMIT + 1)}
+        async def catalog():
+            with patch("api.moodle_assistant_api.repo_query", side_effect=[[{}], [{"source": source}]]):
+                return await published_sources("notebook:test")
+        entry = (await catalog())["source:weather"]
+        self.assertIsNone(entry["pages"])
+        self.assertTrue(entry["unindexed_pdf"])
+        source["asset"]["file_path"] = "lesson.txt"
+        self.assertFalse(await catalog())
+        source["asset"]["file_path"] = "lesson.pdf"
+        source["full_text"] = "x" * (UNINDEXED_PDF_LIMIT + 1)
+        self.assertFalse(await catalog())
+
     async def test_faq_requires_the_answer_and_independent_verification(self):
         from api.moodle_assistant_api import check_page_answer, faq_options, UnverifiedQuestion
         question = "Must the sample always be filtered?"

@@ -1,8 +1,10 @@
 'use client'
 
-import { AlignLeft, Check, ClipboardCheck, FileSearch, Layers, Lightbulb, Network, Wand } from 'lucide-react'
+import { AlignLeft, Bot, Check, ClipboardCheck, FileSearch, Layers, Lightbulb, Network, Wand } from 'lucide-react'
 import { getWorkspaceLanguage } from '@/lib/locales'
 import type { Transformation } from '@/lib/types/transformations'
+
+export const assistantTool = 'moodle-plus-assistant'
 
 const modes = ['Simple Summary', 'Dense Summary', 'Key Insights'] as const
 const labels = {
@@ -14,6 +16,7 @@ const labels = {
     cards: ['Flashcards', 'Recall and retry missed cards'],
     reflect: ['Reflection questions', 'Explain ideas with optional hints'],
     paper: ['Paper analysis', 'Examine methods, results and limits'],
+    assistant: ['Student assistant', 'Select materials and configure access in Moodle'],
     quiz: 'Review and publish an assessment',
   },
   fa: {
@@ -24,6 +27,7 @@ const labels = {
     cards: ['فلش‌کارت', 'یادآوری و مرور کارت‌های دشوار'],
     reflect: ['پرسش‌های تأملی', 'توضیح مفاهیم با راهنمای اختیاری'],
     paper: ['تحلیل مقاله', 'بررسی روش، نتایج و محدودیت‌ها'],
+    assistant: ['دستیار دانشجو', 'انتخاب منابع و تنظیم دسترسی در مودل'],
     quiz: 'بازبینی و انتشار آزمون در مودل',
   },
   ar: {
@@ -34,6 +38,7 @@ const labels = {
     cards: ['بطاقات المراجعة', 'التذكر وتكرار البطاقات الصعبة'],
     reflect: ['أسئلة للتفكير', 'شرح الأفكار مع تلميحات اختيارية'],
     paper: ['تحليل البحث', 'دراسة المنهج والنتائج والقيود'],
+    assistant: ['مساعد الطلاب', 'اختر المصادر واضبط الوصول في مودل'],
     quiz: 'مراجعة الاختبار ونشره',
   },
 }
@@ -80,6 +85,7 @@ export function MoodleToolPicker({ profiles, selected, onChange, language, label
     if (item.moodle_kind === 'Analyze Paper') return { id: item.id, icon: FileSearch, copy: text.paper }
     return { id: item.id, icon: Wand, copy: custom }
   })
+  if (quiz) tools.push({ id: assistantTool, icon: Bot, copy: text.assistant })
   if (quiz) tools.push({ id: quiz.id, icon: ClipboardCheck, copy: [quiz.title, text.quiz] })
 
   return <fieldset disabled={disabled} dir={locale === 'en-US' ? 'ltr' : 'rtl'} className="min-w-0">

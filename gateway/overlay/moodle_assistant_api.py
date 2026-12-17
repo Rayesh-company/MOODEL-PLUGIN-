@@ -39,6 +39,7 @@ from api.moodle_assistant_retrieval import (
 
 router = APIRouter(prefix="/moodle-internal/assistant", include_in_schema=False)
 LIMIT = 262144
+UNINDEXED_PDF_LIMIT = 2 * 1024 * 1024
 PDF_TEXT_LIMIT = (RANGED_MAX_PAGES + PAGES_PER_RANGE - 1) // PAGES_PER_RANGE * MAX_TEXT_BYTES
 
 
@@ -206,7 +207,12 @@ async def published_sources(notebook, keys=None):
         text = source.get("full_text") or ""
         asset = source.get("asset")
         index = asset.get("moodle_pdf") if isinstance(asset, dict) else None
-        if not text.strip() or len(text.encode()) > (PDF_TEXT_LIMIT if index else LIMIT):
+        # A long uploaded textbook can have extracted text but no verified page map.
+        # Keep paragraph citations only. Never infer page numbers from PDF prose.
+        upload = asset.get("file_path") if isinstance(asset, dict) else None
+        pdf_text = isinstance(upload, str) and upload.lower().endswith(".pdf") and index is None
+        limit = PDF_TEXT_LIMIT if index else UNINDEXED_PDF_LIMIT if pdf_text else LIMIT
+        if not text.strip() or len(text.encode()) > limit:
             continue
         key = str(source["id"])
         try:
@@ -216,6 +222,8 @@ async def published_sources(notebook, keys=None):
         result[key] = {"key": key, "title": (source.get("title") or key)[:255],
                        "revision": index["revision"] if index else hashlib.sha256(text.encode()).hexdigest(),
                        "text": text, "pages": pages}
+        if pdf_text:
+            result[key]["unindexed_pdf"] = True
         if (keys is not None and index and index.get("profile") != PROFILE
                 and isinstance(asset.get("file_path"), str) and asset["file_path"]):
             result[key]["original_upload"] = (asset["file_path"], index["sha256"])
@@ -451,6 +459,8 @@ async def passages(request, usage=None):
                     document_pages = await assistant_upload_pages(document_pages, *original)
                 result.extend(pdf_chunks(doc.key, document_pages))
             else:
+                if source.get("unindexed_pdf") and explicit_pages(request.question):
+                    continue
                 result.extend(chunks(doc.key, source["text"]))
         elif doc.kind == "prepared_pdf":
             if doc.data or not re.fullmatch(r"file:[1-9]\d{0,18}", doc.key):

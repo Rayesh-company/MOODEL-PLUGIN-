@@ -6,8 +6,6 @@ import { FileText, FolderOpen } from 'lucide-react'
 import { getWorkspaceLanguage } from '@/lib/locales'
 import { Button } from '@/components/ui/button'
 import { MoodlePdfPreparation, moodlePdfLabels } from '@/components/sources/MoodlePdfPreparation'
-import { eligibleQuizFile, MoodleQuiz } from '@/components/sources/MoodleQuiz'
-import { moodleQuizLabels, quizSelect } from '@/components/sources/MoodleQuizFields'
 import { isMoodleMedia, mediaBytesLimit, MoodleMediaPreparation, moodleMediaKey, moodleMediaLabels, moodleMediaRequest } from '@/components/sources/MoodleMediaPreparation'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useCreateNotebook, useNotebooks } from '@/lib/hooks/use-notebooks'
@@ -223,7 +221,6 @@ export function MoodleFileReferences({ result, language }: {
   language: string
 }) {
   const [selected, setSelected] = useState<LinkedCourseFile | null>(null)
-  const [quiz, setQuiz] = useState(false)
   const queryClient = useQueryClient()
   const text = moodleFileLabels(language)
   const isPdf = selected?.mimetype === 'application/pdf'
@@ -254,15 +251,12 @@ export function MoodleFileReferences({ result, language }: {
   const rows = result.isSuccess ? result.data.files : []
   return (
     <>
-      {result.isSuccess && result.data.assistant && <Button asChild size="sm" variant="outline" className="mb-3 w-full">
-        <a href={result.data.assistant}>{({ fa: 'ساخت دستیار دانشجو', ar: 'إنشاء مساعد للطلاب', 'en-US': 'Create student assistant' })[getWorkspaceLanguage(language)]}</a>
-      </Button>}
       {!!rows.length && (
         <section aria-label={text.title} className="mb-3 space-y-2">
           <h3 className="text-xs font-medium text-muted-foreground">{text.title}</h3>
           {rows.map(file => (
             <div key={file.id} className="flex flex-wrap items-center justify-between gap-1 rounded-md border p-2">
-              <Button variant="ghost" size="sm" className="min-w-0 text-start" onClick={() => { setSelected(file); setQuiz(false) }}>
+              <Button variant="ghost" size="sm" className="min-w-0 text-start" onClick={() => { setSelected(file) }}>
                 <FileText aria-hidden className="size-4 shrink-0" />
                 <span className="truncate" dir="auto">{file.filename}</span>
               </Button>
@@ -283,21 +277,13 @@ export function MoodleFileReferences({ result, language }: {
             <DialogTitle dir="auto">{selected?.filename ?? text.preview}</DialogTitle>
             <DialogDescription dir="auto">{selected?.activity}</DialogDescription>
           </DialogHeader>
-          {selected && sourceAvailable && eligibleQuizFile(selected) && <label className="grid gap-1 text-sm">
-            {text.transformation}
-            <select className={quizSelect} value={quiz ? 'quiz' : 'view'} onChange={event => setQuiz(event.target.value === 'quiz')}>
-              <option value="view">{text.preview}</option><option value="quiz">{moodleQuizLabels(language).generator}</option>
-            </select>
-          </label>}
-          {quiz && selected && sourceAvailable && result.data && <MoodleQuiz notebook={selected.notebook} files={result.data.files}
-            initialFile={selected.id} language={language} sesskey={result.data.sesskey} />}
-          {!quiz && preparedSource && (sourceAvailable && selected && result.data ? (isPdf
+          {preparedSource && (sourceAvailable && selected && result.data ? (isPdf
             ? <MoodlePdfPreparation file={selected} sesskey={result.data.sesskey} language={language} />
             : <MoodleMediaPreparation file={selected} sesskey={result.data.sesskey} language={language} />)
             : <p role="status">{text.unavailable}</p>)}
-          {!quiz && !preparedSource && preview.isPending && <p role="status">{text.loading}</p>}
-          {!quiz && !preparedSource && preview.isError && <p role="status">{preview.error instanceof MoodleFileError && preview.error.status === 415 ? text.noPreview : text.unavailable}</p>}
-          {!quiz && !preparedSource && preview.isSuccess && <>
+          {!preparedSource && preview.isPending && <p role="status">{text.loading}</p>}
+          {!preparedSource && preview.isError && <p role="status">{preview.error instanceof MoodleFileError && preview.error.status === 415 ? text.noPreview : text.unavailable}</p>}
+          {!preparedSource && preview.isSuccess && <>
             <pre dir="auto" className="max-h-[55dvh] overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm">{preview.data.text}</pre>
             {preview.data.truncated && <p className="text-sm text-muted-foreground">{text.truncated}</p>}
           </>}

@@ -113,10 +113,11 @@ def install_overlay(root: Path) -> None:
             '    if "moodle_pdf" not in processed.metadata:\n'
             '        processed = await prefer_logical_pdf_text(processed, content_state.get("file_path"))\n\n'
             "    # Since content-core 2.2, empty content")
-    # Sources can be created and processed independently of notebooks.
-    replace(root, "api/routers/sources.py", '        if not notebook_ids:\n            raise HTTPException(\n'
-            '                status_code=400, detail="Source is not associated with any notebooks"\n'
-            '            )\n', '')
+    replace(root, "api/routers/sources.py", "    source_data, upload_file = form_data", """    source_data, upload_file = form_data
+    if not source_data.notebooks:
+        raise HTTPException(status_code=400, detail="Choose a notebook before uploading a source")
+    if source_data.transformations:
+        raise HTTPException(status_code=400, detail="Run transformations from the notebook after upload")""")
     replace(root, "api/main.py", "from api.auth import PasswordAuthMiddleware\n", """from api.auth import PasswordAuthMiddleware
 from api.moodle_pdf_api import router as moodle_pdf_router
 from api.moodle_media_api import router as moodle_media_router
@@ -854,7 +855,7 @@ from open_notebook.domain.transformation import (
     replace(root / "frontend", "src/lib/types/transformations.ts", "export interface Transformation {",
             "export interface Transformation {\n  moodle_kind?: string | null")
     front = root / "frontend"
-    for component in ("MoodleToolPicker.tsx", "MoodleSourceOutline.tsx", "MoodleMindMap.tsx", "MoodleStudyOutput.tsx", "MoodleStudyOutput.test.tsx"):
+    for component in ("MoodleAssistant.tsx", "MoodleToolPicker.tsx", "MoodleSourceOutline.tsx", "MoodleMindMap.tsx", "MoodleStudyOutput.tsx", "MoodleStudyOutput.test.tsx"):
         (front / "src/components/sources" / component).write_bytes((OVERLAY / component).read_bytes())
     source = "src/components/sources/SourceDetailContent.tsx"
     replace(front, source, "import { MoodleQuiz, quizTransformation }",
@@ -924,6 +925,99 @@ from open_notebook.domain.transformation import (
             await source.add_insight""")
 
 
+def install_notebook_workspace(front: Path) -> None:
+    """Keep creation notebook-scoped and launch tools only on explicit selection."""
+    sidebar = "src/components/layout/AppSidebar.tsx"
+    replace_section(front, sidebar, "  {\n    title: t('navigation.collect')", "  {\n    title: t('navigation.process')", "")
+    replace_section(front, sidebar, "            <DropdownMenu open={createMenuOpen}", "          </div>}", """            <Button className="w-full gap-2" size="sm" onClick={openNotebookDialog}
+              aria-label={t('notebooks.newNotebook')} title={t('notebooks.newNotebook')}>
+              <Plus className="size-4 shrink-0" />
+              {!isCollapsed && t('notebooks.newNotebook')}
+            </Button>
+""")
+    replace_section(front, sidebar, "  const handleCreateSelection =", "  return (", "")
+    replace_section(front, sidebar, "import {\n  DropdownMenu,", "import { LanguageToggle }", "")
+    replace(front, sidebar, "  const [createMenuOpen, setCreateMenuOpen] = useState(false)\n", "")
+    replace(front, sidebar, "type CreateTarget = 'source' | 'notebook'\n", "")
+    palette = "src/components/common/CommandPalette.tsx"
+    for marker in ("  { name: t('navigation.sources')", "  { name: t('common.newSource')"):
+        replace_section(front, palette, marker, "\n", "")
+    replace(front, palette, "      if (action === 'source') openSourceDialog()\n      else if", "      if")
+    replace(front, palette, "[handleSelect, openSourceDialog, openNotebookDialog]", "[handleSelect, openNotebookDialog]")
+    for name in (sidebar, palette):
+        replace(front, name, "const { openSourceDialog, openNotebookDialog }", "const { openNotebookDialog }")
+    dialogs = front / "src/lib/hooks/use-create-dialogs.tsx"
+    dialogs.write_text("".join(line for line in dialogs.read_text(encoding="utf-8").splitlines(True)
+                               if not any(key in line for key in ("AddSourceDialog", "openSourceDialog", "sourceDialogOpen"))), encoding="utf-8")
+    (front / "src/app/(dashboard)/sources/page.tsx").write_text(
+        "import { redirect } from 'next/navigation'\nexport default function Sources() { redirect('/notebooks') }\n", encoding="utf-8")
+    recent = "src/app/(dashboard)/notebooks/components/RecentlyViewed.tsx"
+    replace(front, recent, "queryFn: () => notebooksApi.recentlyViewed(limit),",
+            "queryFn: () => notebooksApi.recentlyViewed(limit),\n    select: rows => rows.filter(item => item.type === 'notebook'),")
+    create = "src/components/notebooks/CreateNotebookDialog.tsx"
+    replace(front, create, "import { useCreateNotebook }", "import { useRouter } from 'next/navigation'\nimport { useCreateNotebook }")
+    replace(front, create, "  const createNotebook = useCreateNotebook()", "  const createNotebook = useCreateNotebook()\n  const router = useRouter()")
+    replace(front, create, "    await createNotebook.mutateAsync(data)\n    closeDialog()", """    const book = await createNotebook.mutateAsync(data)
+    closeDialog()
+    router.push('/notebooks/' + encodeURIComponent(book.id))""")
+
+    dialog = "src/components/sources/AddSourceDialog.tsx"
+    replace_section(front, dialog, "  const [selectedNotebooks,", "  // Batch-specific state", "")
+    replace_section(front, dialog, "  const { data: notebooks =", "  const { data: settings }", "")
+    replace_section(front, dialog, "  // Initialize form values", "  // Cleanup effect", """  useEffect(() => {
+    if (settings) reset({ notebooks: defaultNotebookId ? [defaultNotebookId] : [],
+      embed: settings.default_embedding_option === 'always', async_processing: true, transformations: [] })
+  }, [settings, defaultNotebookId, reset])
+
+""")
+    replace_section(front, dialog, "  // Selection handlers", "  // Single source submission", "")
+    replace_section(front, dialog, "    // Reset to default transformations", "    onOpenChange(false)", "")
+    replace_section(front, dialog, "            {currentStep === 2 && (", "              <ProcessingStep", "            {currentStep === 2 && (\n")
+    replace_section(front, dialog, "                transformations={transformations}", "                settings={settings}", "")
+    replace_section(front, dialog, "    { number: 2, title:", "title: t('navigation.process')", "    { number: 2, ")
+    path = front / dialog
+    code = path.read_text(encoding="utf-8")
+    code = "".join(line for line in code.splitlines(True) if not any(key in line for key in (
+        "import { NotebooksStep", "import { useNotebooks", "import { importDefaults", "import { useTransformations",
+        "setSelectedNotebooks(", "      case 3:")))
+    code = code.replace("currentStep < 3", "currentStep < 2").replace("notebooks: selectedNotebooks", "notebooks: defaultNotebookId ? [defaultNotebookId] : []")
+    code = code.replace("transformations: selectedTransformations", "transformations: []").replace(" || settings?.default_embedding_option === 'ask'", "")
+    path.write_text(code, encoding="utf-8")
+    replace(front, dialog, "  // Processing view", "  if (!defaultNotebookId) return null\n\n  // Processing view")
+    step = "src/components/sources/steps/ProcessingStep.tsx"
+    replace_section(front, step, "  transformations: Transformation[]", "  settings?:", "")
+    replace_section(front, step, "  transformations,\n", "  settings\n", "")
+    replace_section(front, step, "      <FormSection\n        title={\u0060", "      <FormSection\n        title={t('navigation.settings')}", "")
+    replace(front, step, "  const { t, language }", "  const { t }")
+    for line in ('import { MoodleToolPicker } from "../MoodleToolPicker"\n', 'import { Transformation } from "@/lib/types/transformations"\n'):
+        replace(front, step, line, "")
+
+    page = "src/app/(dashboard)/sources/[id]/page.tsx"
+    replace(front, page, "import { useRouter, useParams }", """import { useTranslation } from '@/lib/hooks/use-translation'
+import { useRouter, useParams, useSearchParams }""")
+    replace(front, page, "  const router = useRouter()", """  const router = useRouter()
+  const { t } = useTranslation()
+  const query = useSearchParams()
+  const book = query.get('book')
+  const target = book && /^notebook:[a-zA-Z0-9_-]+$/.test(book) ? '/notebooks/' + encodeURIComponent(book) : null""")
+    replace(front, page, "    router.push(returnPath)", "    router.push(target || (returnPath.startsWith('/notebooks/') ? returnPath : '/notebooks'))")
+    replace(front, page, "  }, [navigation, router])", "  }, [navigation, router, target])")
+    replace(front, page, "{navigation.getReturnLabel()}", "{t('navigation.notebooks')}")
+    replace(front, page, "            sourceId={sourceId}", "            sourceId={sourceId} initialTool={query.get('tool') ?? undefined}")
+    source = "src/components/sources/SourceDetailContent.tsx"
+    replace(front, source, "import { MoodleToolPicker }", "import { MoodleAssistant } from './MoodleAssistant'\nimport { assistantTool, MoodleToolPicker }")
+    replace(front, source, "interface SourceDetailContentProps {", "interface SourceDetailContentProps {\n  initialTool?: string")
+    replace(front, source, "  showChatButton = false,", "  initialTool,\n  showChatButton = false,")
+    replace(front, source, "setSelectedTransformation] = useState<string>('')", "setSelectedTransformation] = useState<string>(initialTool ?? '')")
+    replace(front, source, 'defaultValue="content"', 'defaultValue={initialTool !== undefined ? "insights" : "content"}')
+    replace(front, source, "{!quizSelected && <Button", "{!quizSelected && selectedTransformation !== assistantTool && <Button")
+    replace(front, source, "disabled={!selectedTransformation || creatingInsight}",
+            "disabled={!source.notebooks?.length || !source.full_text?.trim() || !transformations.some(item => item.id === selectedTransformation && !item.quiz_profile) || creatingInsight}")
+    replace(front, source, "                {quizSelected && <div", """                {selectedTransformation === assistantTool && <MoodleAssistant books={source.notebooks ?? []} language={language} />}
+                {quizSelected && <div""")
+    replace(front, source, "['new', 'queued', 'running', 'failed'].includes(source.status", "['new', 'queued', 'running'].includes(source.status")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="Git checkout or local mirror of Open Notebook")
@@ -937,6 +1031,8 @@ def main() -> None:
         if archive.wait() != 0:
             raise SystemExit("Could not export the pinned Open Notebook revision")
     install_overlay(args.output)
+    install_notebook_workspace(args.output / "frontend")
+
 
 
 if __name__ == "__main__":
