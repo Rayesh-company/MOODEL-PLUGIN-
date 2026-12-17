@@ -33,17 +33,24 @@ export function eligibleQuizFile(file: LinkedCourseFile) {
     (isMoodleMedia(file.mimetype) && file.bytes <= mediaBytesLimit)
 }
 
-export function MoodleQuiz({ notebook, associated, sourceId, sourceTitle, files, initialFile, language, sesskey }: {
+export type QuizSource = { id: string; title: string | null; status?: string }
+
+export function MoodleQuiz({ sources = [], sourceReadyForQuiz = true, notebook, associated, sourceId, sourceTitle, files, initialFile, language, sesskey }: {
+  sources?: QuizSource[]; sourceReadyForQuiz?: boolean;
   notebook?: string; associated?: string[]; sourceId?: string; sourceTitle?: string; files?: LinkedCourseFile[];
   initialFile?: number; language?: string; sesskey?: string
 }) {
-  const [book, setBook] = useState(notebook || associated?.[0] || '')
+  const [selectedBook, setBook] = useState('')
+  const book = notebook || (associated?.includes(selectedBook) ? selectedBook : associated?.[0]) || ''
+  const [direct, setDirect] = useState<string[]>([])
+  const notebookSources = sourceId ? [sourceId] : direct
+  const unavailable = direct.some(id => !sources.some(item => item.id === id && (!item.status || item.status === 'completed')))
   const { data: notebooks = [] } = useNotebooks(false, !notebook && (associated?.length ?? 0) > 1)
   const session = useQuizSession(book, sesskey)
   const text = moodleQuizLabels(language)
   const client = useQueryClient()
   const [selectedId, setSelectedId] = useState('')
-  const [options, setOptions] = useState<QuizOptions | null>(null)
+  const [customOptions, setOptions] = useState<QuizOptions | null>(null)
   const [selected, setSelected] = useState<number[]>(initialFile ? [initialFile] : [])
   const [pdfs, setPdfs] = useState<Record<number, PdfSelection>>({})
   const [media, setMedia] = useState<Record<number, MediaSelection | undefined>>({})
@@ -54,8 +61,10 @@ export function MoodleQuiz({ notebook, associated, sourceId, sourceTitle, files,
   const review = useRef<HTMLDivElement>(null)
   const definitions = useQuery({ queryKey: ['moodle-quiz-profiles', moodlePrefix], queryFn: transformationsApi.list, retry: false })
   const profiles = definitions.data?.filter(item => item.quiz_profile?.enabled) ?? []
-  const definition = profiles.find(item => item.id === selectedId)
+  const definition = profiles.find(item => item.id === selectedId) ?? (profiles.length === 1 ? profiles[0] : undefined)
   const profile = definition?.quiz_profile
+  const options = customOptions ?? (profile ? { count: profile.count, types: profile.types, language: profile.language,
+    difficulty: profile.difficulty, objective: '', instructions: '' } : null)
   const chosen = (files ?? []).filter(file => selected.includes(file.id) && eligibleQuizFile(file) && file.notebook === book)
   const selectedPdfs = chosen.filter(file => file.mimetype === 'application/pdf')
   const selectedMedia = chosen.filter(file => isMoodleMedia(file.mimetype))
@@ -65,7 +74,8 @@ export function MoodleQuiz({ notebook, associated, sourceId, sourceTitle, files,
     return selection?.revision === file.revision && selection.clips?.length ? [selection] : []
   })
   const eligible = (files ?? []).filter(file => file.notebook === book && eligibleQuizFile(file))
-  const sourceReady = (sourceId || chosen.length > 0) && chosen.length === selected.length && measuredPages.length === selectedPdfs.length
+  const sourceReady = !!book && sourceReadyForQuiz && !unavailable && (notebookSources.length + chosen.length > 0)
+    && notebookSources.length + chosen.length <= 8 && chosen.length === selected.length && measuredPages.length === selectedPdfs.length
     && measuredClips.length === selectedMedia.length
   const generation = useMutation({
     mutationFn: async (body: QuizRun) => {
@@ -105,7 +115,7 @@ export function MoodleQuiz({ notebook, associated, sourceId, sourceTitle, files,
     }
     setError('')
     const body = { notebook: book, sesskey: session, profileId: definition.id, profileRevision: definition.updated, options,
-      selection: { sources: chosen.map(file => file.id), pdfs: measuredPages, recordings: measuredClips, notebookSources: sourceId ? [sourceId] : [] } }
+      selection: { sources: chosen.map(file => file.id), pdfs: measuredPages, recordings: measuredClips, notebookSources } }
     const signature = JSON.stringify(body)
     if (last.current?.signature !== signature) last.current = { signature, key: crypto.randomUUID() }
     generation.mutate({ ...body, key: last.current.key })
@@ -124,10 +134,25 @@ export function MoodleQuiz({ notebook, associated, sourceId, sourceTitle, files,
         {definitions.isSuccess && !profiles.length && <p role="status" className="text-sm">{text.noProfile}</p>}
         {definitions.isError && <p role="alert" className="text-sm">{text.failed}</p>}
         {!!profiles.length && <label className="grid gap-1 text-sm">{text.profile}
-          <select aria-label={text.profile} className={quizSelect} value={selectedId} onChange={event => chooseProfile(event.target.value)}>
-            <option value="">{text.choose}</option>{profiles.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+          <select aria-label={text.profile} className={quizSelect} value={definition?.id ?? ''} onChange={event => chooseProfile(event.target.value)}>
+            {profiles.length > 1 && <option value="">{text.choose}</option>}{profiles.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
           </select>
         </label>}
+        {!sourceReadyForQuiz && <p role="status">{text.pendingSource}</p>}
+        {sourceId && !book && <p role="status">{text.linkSource}</p>}
+        {!!sources.length && <fieldset className="space-y-2">
+          <legend className="text-sm font-medium">{text.notebook}</legend>
+          {sources.map(item => {
+            const checked = direct.includes(item.id)
+            const pending = !!item.status && item.status !== 'completed'
+            return <label key={item.id} className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={checked} disabled={!checked && pending}
+                onChange={() => setDirect(ids => checked ? ids.filter(id => id !== item.id) : [...ids, item.id])} />
+              <bdi>{item.title || item.id}</bdi>{pending && <span>{text.pendingSource}</span>}
+            </label>
+          })}
+        </fieldset>}
+        {unavailable && <p role="alert">{text.pendingSource}</p>}
         {!!eligible.length && <fieldset className="space-y-2">
           <legend className="text-sm font-medium">{text.source}</legend>
           {eligible.map(file => <div key={file.id} className="space-y-2 rounded-md border p-2">
@@ -145,7 +170,7 @@ export function MoodleQuiz({ notebook, associated, sourceId, sourceTitle, files,
         </fieldset>}
         {options && profile && <>
           <QuizDefaultsFields value={options} allowed={profile.allowedTypes} maximum={profile.maximum} text={text}
-            onChange={patch => setOptions(value => value && { ...value, ...patch })} />
+            onChange={patch => setOptions({ ...options, ...patch })} />
           <label className="grid gap-1 text-sm">{text.objective}
             <Input maxLength={1000} dir="auto" value={options.objective} onChange={event => setOptions({ ...options, objective: event.target.value })} />
           </label>

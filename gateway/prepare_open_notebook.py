@@ -273,7 +273,7 @@ const nextConfig: NextConfig = {
                     </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => { setDropdownOpen(false); setAddExistingDialogOpen(true); }}>""")
     replace(front, column, "            {isLoading ? (", """            <MoodleFileReferences result={moodleFiles} language={language} />
-            <MoodleTransformations notebook={notebookId} files={moodleFiles.isSuccess ? moodleFiles.data.files : []} language={language} />
+            <MoodleTransformations notebook={notebookId} sources={sources} files={moodleFiles.isSuccess ? moodleFiles.data.files : []} language={language} />
             <MoodleQuizDrafts notebook={notebookId} sesskey={moodleFiles.data?.sesskey} language={language} />
             {isLoading ? (""")
     replace(front, column, "            ) : !sources || sources.length === 0 ? (\n              <EmptyState", "            ) : !sources || sources.length === 0 ? (\n              !moodleFiles.data?.files.length && <EmptyState")
@@ -308,6 +308,7 @@ const nextConfig: NextConfig = {
         ("MoodleMediaPreparation.tsx", "src/components/sources/MoodleMediaPreparation.tsx"),
         ("MoodleQuizFields.tsx", "src/components/sources/MoodleQuizFields.tsx"),
         ("MoodleQuizDraft.tsx", "src/components/sources/MoodleQuizDraft.tsx"),
+        ("MoodleQuiz.test.tsx", "src/components/sources/MoodleQuiz.test.tsx"),
         ("MoodleQuiz.tsx", "src/components/sources/MoodleQuiz.tsx"),
         ("MoodleTransformations.tsx", "src/components/sources/MoodleTransformations.tsx"),
         ("SaveToMoodleDialog.tsx", "src/components/sources/SaveToMoodleDialog.tsx"),
@@ -727,15 +728,16 @@ def install_quiz_frontend(front: Path) -> None:
                     "                    size=\"sm\"\n                    onClick={createInsight}", """                <MoodleToolPicker profiles={transformations} language={language}
                   selected={[selectedTransformation]} onChange={ids => setSelectedTransformation(ids[0])}
                   disabled={creatingInsight} label={t('sources.generateNewInsight')}
-                  quiz={source.full_text?.trim() && source.notebooks?.length ?
-                    { id: quizTransformation, title: moodleQuizLabels(language).generator } : undefined} />
+                  quiz={{ id: quizTransformation, title: moodleQuizLabels(language).generator }} />
                 <div className="mt-3 flex justify-end">
                   {!quizSelected && <Button
 """)
     replace(front, source, "                  </Button>\n                </div>\n              </div>\n\n              {/* Insights List */}", """                  </Button>}
                 </div>
-                {quizSelected && source.notebooks?.length && <div className="mt-3">
-                  <MoodleQuiz associated={source.notebooks} sourceId={source.id} sourceTitle={source.title ?? undefined} language={language} />
+                {quizSelected && <div className="mt-3">
+                  <MoodleQuiz key={source.id} associated={source.notebooks ?? []}
+                    sourceReadyForQuiz={!!source.full_text?.trim() && !['new', 'queued', 'running', 'failed'].includes(source.status ?? '')}
+                    sourceId={source.id} sourceTitle={source.title ?? undefined} language={language} />
                 </div>}
               </div>
 

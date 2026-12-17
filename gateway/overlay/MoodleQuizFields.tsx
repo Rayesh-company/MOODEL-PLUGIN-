@@ -32,6 +32,7 @@ export const quizSelect = 'h-9 w-full rounded-md border border-input bg-backgrou
 
 const messages = {
   'en-US': {
+    pendingSource: 'This source needs extracted text. Check processing in Details.', linkSource: 'Link this source to a notebook in Details to generate a quiz.',
     generator: 'AI Quiz Generator', settings: 'Quiz settings', profile: 'Profile', choose: 'Choose a Profile',
     profileToggle: 'Use as a quiz Profile', enabled: 'Available to teachers', allowed: 'Allowed question types',
     count: 'Question count', maximum: 'Maximum questions', difficulty: 'Difficulty', language: 'Language', types: 'Question types',
@@ -59,6 +60,7 @@ const messages = {
     names: { multichoice: 'Multiple choice', truefalse: 'True / false', shortanswer: 'Short answer', essay: 'Essay', match: 'Matching', ordering: 'Ordering' },
   },
   fa: {
+    pendingSource: 'متن منبع آماده نیست. وضعیت پردازش را در جزئیات بررسی کنید.', linkSource: 'برای تولید آزمون، در بخش جزئیات منبع را به یک دفترچه پیوند دهید.',
     generator: 'آزمون‌ساز هوش مصنوعی', settings: 'تنظیمات آزمون', profile: 'الگوی آزمون', choose: 'یک الگوی آزمون انتخاب کنید',
     profileToggle: 'استفاده به‌عنوان الگوی آزمون', enabled: 'در دسترس معلمان', allowed: 'انواع مجاز سؤال',
     count: 'تعداد سؤال', maximum: 'حداکثر تعداد سؤال', difficulty: 'سطح دشواری', language: 'زبان سؤال‌ها', types: 'نوع سؤال‌ها',
@@ -86,6 +88,7 @@ const messages = {
     names: { multichoice: 'چندگزینه‌ای', truefalse: 'درست / نادرست', shortanswer: 'پاسخ کوتاه', essay: 'تشریحی', match: 'تطبیقی', ordering: 'ترتیبی' },
   },
   ar: {
+    pendingSource: 'نص المصدر غير جاهز. تحقق من المعالجة في التفاصيل.', linkSource: 'اربط المصدر بدفتر ملاحظات في التفاصيل لإنشاء الاختبار.',
     generator: 'إنشاء اختبار بالذكاء الاصطناعي', settings: 'إعدادات الاختبار', profile: 'قالب الاختبار', choose: 'اختر قالب اختبار',
     profileToggle: 'استخدامه قالبًا للاختبار', enabled: 'متاح للمعلّمين', allowed: 'أنواع الأسئلة المسموح بها',
     count: 'عدد الأسئلة', maximum: 'الحد الأقصى للأسئلة', difficulty: 'مستوى الصعوبة', language: 'لغة الأسئلة', types: 'أنواع الأسئلة',

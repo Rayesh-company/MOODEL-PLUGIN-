@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getWorkspaceLanguage } from '@/lib/locales'
 import { Button } from '@/components/ui/button'
+import { MoodleQuiz, quizTransformation, type QuizSource } from './MoodleQuiz'
+import { moodleQuizLabels } from './MoodleQuizFields'
 import { MoodleToolPicker } from './MoodleToolPicker'
 import { MarkdownRenderer } from '@/components/ui/markdown-renderer'
 import { studyTitle, MoodleStudyOutput } from './MoodleStudyOutput'
@@ -73,7 +75,8 @@ async function json<T>(url: string, options?: RequestInit): Promise<T> {
   return request.json()
 }
 
-export function MoodleTransformations({ notebook, files, language }: {
+export function MoodleTransformations({ notebook, files, sources = [], language }: {
+  sources?: QuizSource[]
   notebook: string
   files: LinkedCourseFile[]
   language?: string
@@ -88,6 +91,7 @@ export function MoodleTransformations({ notebook, files, language }: {
   const [recordings, setRecordings] = useState<Record<number, MediaSelection | undefined>>({})
   const [queueToken, setQueueToken] = useState('')
   const [transformationId, setTransformationId] = useState('')
+  const quizSelected = transformationId === quizTransformation
   const [activeOutput, setActiveOutput] = useState<Output | null>(null)
   const [exportOutput, setExportOutput] = useState<Output | null>(null)
   const eligible = files.filter(file => (file.mimetype === 'text/plain' && file.bytes <= sourceBytesLimit)
@@ -163,11 +167,12 @@ export function MoodleTransformations({ notebook, files, language }: {
   const errors: Partial<Record<number, string>> = { 404: text.unavailable, 409: text.edited, 413: text.tooLarge, 422: mediaText.changed, 503: moodlePdfLabels(language).busy }
   const errorMessage = run.error instanceof TransformationError ? errors[run.error.status] ?? text.failed : text.failed
 
-  if (!eligible.length && !rows.length && !dialogOpen && !activeOutput && !exportOutput) return null
+  if (!eligible.length && !sources.length && !rows.length && !dialogOpen && !activeOutput && !exportOutput) return null
 
   return (
     <section className="mb-3 space-y-2" aria-label={text.results}>
-      {!!eligible.length && <Button variant="outline" size="sm" disabled={run.isPending} onClick={() => {
+      {(!!eligible.length || !!sources.length) && <Button variant="outline" size="sm" disabled={run.isPending} onClick={() => {
+        if (!eligible.length) setTransformationId(quizTransformation)
         run.reset()
         setPdfs({})
         setRecordings({})
@@ -194,6 +199,14 @@ export function MoodleTransformations({ notebook, files, language }: {
             <DialogDescription>{text.description}</DialogDescription>
           </DialogHeader>
           <div className="min-h-0 space-y-4 overflow-y-auto p-0.5">
+            {definitions.isPending && <p role="status">{text.loading}</p>}
+            {definitions.isSuccess && <MoodleToolPicker profiles={eligible.length ? definitions.data : []}
+              quiz={{ id: quizTransformation, title: moodleQuizLabels(language).generator }} selected={[transformationId]}
+              language={language} label={text.transformation} disabled={run.isPending}
+              onChange={ids => setTransformationId(ids[0])} />}
+            {definitions.isError && <p role="alert" className="text-sm text-destructive">{text.failed}</p>}
+            {quizSelected ? <MoodleQuiz key={notebook} notebook={notebook} sources={sources} files={files}
+              sesskey={outputs.data?.sesskey} language={language} /> : <>
             <fieldset className="min-w-0 space-y-1 overflow-y-auto max-h-[32dvh]">
               <legend className="text-sm font-medium">{text.sources}</legend>
               {eligible.map(file => (
@@ -218,20 +231,16 @@ export function MoodleTransformations({ notebook, files, language }: {
                 </div>
               ))}
             </fieldset>
-            {definitions.isPending && <p role="status">{text.loading}</p>}
-            {definitions.isSuccess && <MoodleToolPicker profiles={definitions.data} selected={[transformationId]}
-              language={language} label={text.transformation} disabled={run.isPending}
-              onChange={ids => setTransformationId(ids[0])} />}
-            {definitions.isError && <p role="alert" className="text-sm text-destructive">{text.failed}</p>}
             {exceedsLimit && <p role="alert" className="text-sm text-destructive">{text.tooLarge}</p>}
             {missingSources && <p role="alert" className="text-sm text-destructive">{text.unavailable}</p>}
             {run.isError && <p role="alert" className="text-sm text-destructive">{errorMessage}</p>}
+            </>}
           </div>
           <DialogFooter className="flex-row flex-wrap justify-end border-t pt-3">
             <Button variant="outline" onClick={() => setDialogOpen(false)}>{text.cancel}</Button>
-            <Button disabled={!selected.length || missingSources || exceedsLimit || pdfSelections.length !== selectedPdfs.length || mediaSelections.length !== selectedRecordings.length || !definitions.data?.some(item => item.id === transformationId && !item.quiz_profile) || !outputs.data?.sesskey || run.isPending} onClick={() => run.mutate()}>
+            {!quizSelected && <Button disabled={!selected.length || missingSources || exceedsLimit || pdfSelections.length !== selectedPdfs.length || mediaSelections.length !== selectedRecordings.length || !definitions.data?.some(item => item.id === transformationId && !item.quiz_profile) || !outputs.data?.sesskey || run.isPending} onClick={() => run.mutate()}>
               {run.isPending ? text.running : willQueue ? mediaText.queue : text.generate}
-            </Button>
+            </Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>
