@@ -35,6 +35,14 @@ class hook_callbacks {
         $courseid = $context->instanceid;
         if (moodle_plus_access::is_enabled_for($courseid)) {
             if (!moodle_plus_access::is_operator($context)) {
+                global $USER;
+                if (isloggedin() && !isguestuser() && is_enrolled($context, $USER, '', true)) {
+                    $secondary = $hook->get_secondaryview();
+                    if (!$secondary->get('local_aiquizgen_guide')) {
+                        $secondary->add(guide::label(), new moodle_url('/local/aiquizgen/guide.php', ['id' => $courseid]),
+                            navigation_node::TYPE_CUSTOM, null, 'local_aiquizgen_guide');
+                    }
+                }
                 return;
             }
             $url = new moodle_url('/local/aiquizgen/moodleplus.php', ['id' => $courseid]);

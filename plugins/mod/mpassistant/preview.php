@@ -35,6 +35,7 @@ $PAGE->set_heading($access['course']->fullname);
 $learners = preview::learners($access);
 
 echo $OUTPUT->header();
+echo \local_aiquizgen\guide::script('preview');
 echo html_writer::start_div('mp-dialogue', ['lang' => $language, 'dir' => in_array($language, ['ar', 'fa'], true) ? 'rtl' : 'ltr']);
 echo html_writer::div(html_writer::link($viewurl, $t['retry']), 'mb-3');
 echo html_writer::tag('h2', s($t['preview']));

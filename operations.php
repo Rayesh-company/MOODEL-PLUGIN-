@@ -150,6 +150,7 @@ if ($download) {
 }
 
 echo $OUTPUT->header();
+echo \local_aiquizgen\guide::script($site ? 'site' : ($detail ? 'learners' : 'reports'));
 echo $OUTPUT->heading($title);
 if (!$site) {
     $other = new moodle_url($url);

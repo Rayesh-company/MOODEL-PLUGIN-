@@ -8,7 +8,7 @@ namespace local_aiquizgen;
 final class study_display {
     public static function load(\core\hook\output\before_standard_head_html_generation $hook): void {
         global $PAGE, $DB, $CFG;
-        if (!in_array($PAGE->pagetype, ['mod-page-view', 'mod-quiz-attempt', 'mod-quiz-review',
+        if (!in_array($PAGE->pagetype, ['mod-page-view', 'mod-quiz-view', 'mod-quiz-attempt', 'mod-quiz-review',
                 'mod-quiz-reviewquestion'], true) || !$PAGE->cm) {
             return;
         }
@@ -16,6 +16,10 @@ final class study_display {
         if ($PAGE->cm->modname === 'quiz') {
             if (!$DB->record_exists_select(moodle_plus_quizzes::TABLE,
                     'cmid = :cmid AND courseid = :courseid AND released > 0', $params)) {
+                return;
+            }
+            if ($PAGE->pagetype === 'mod-quiz-view') {
+                $hook->add_html(guide::script('quiz'));
                 return;
             }
             $script = 'quiz_display';
@@ -29,6 +33,9 @@ final class study_display {
                 'transformation:moodle_mind_map' => 'map_links',
                 default => null,
             };
+            if ($type) {
+                $hook->add_html(guide::script($script === 'map_links' ? 'map' : ($script ?? 'reading')));
+            }
             if (!$script) {
                 return;
             }

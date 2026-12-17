@@ -40,6 +40,7 @@ $lang = substr(current_language(), 0, 2);
 $labels = $labels[$lang] ?? $labels['en'];
 
 echo $OUTPUT->header();
+echo \local_aiquizgen\guide::script('learners');
 echo html_writer::start_div('mp-dialogue');
 echo $OUTPUT->heading($t('title'));
 echo html_writer::div(html_writer::link($back, $t('back')), 'mb-2');

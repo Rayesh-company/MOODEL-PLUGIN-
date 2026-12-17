@@ -74,6 +74,7 @@ $button = static fn(string $text, string $class = 'btn btn-primary') =>
 $end = static fn() => html_writer::end_tag('form');
 
 echo $OUTPUT->header();
+echo \local_aiquizgen\guide::script($mode === 'transcripts' ? 'media' : 'chat');
 echo $OUTPUT->heading($str($mode));
 echo html_writer::tag('p', s($str($mode . '_intro')));
 

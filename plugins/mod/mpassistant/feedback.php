@@ -29,6 +29,7 @@ $PAGE->set_heading($access['course']->fullname);
 [$count, $rows] = feedback::review($access, $page, 25);
 
 echo $OUTPUT->header();
+echo \local_aiquizgen\guide::script('feedback');
 echo html_writer::start_div('mp-dialogue', ['lang' => $config['language'],
     'dir' => in_array($config['language'], ['fa', 'ar'], true) ? 'rtl' : 'ltr']);
 echo html_writer::tag('h2', s($t['reviewfeedback']));

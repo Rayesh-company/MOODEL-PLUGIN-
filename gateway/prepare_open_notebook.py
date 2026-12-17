@@ -927,6 +927,23 @@ from open_notebook.domain.transformation import (
 
 def install_notebook_workspace(front: Path) -> None:
     """Keep creation notebook-scoped and launch tools only on explicit selection."""
+    transforms = "src/app/(dashboard)/transformations/page.tsx"
+    replace_section(front, transforms, "import { useState }", "import { AppShell }",
+                    "import { WorkspaceGuide } from '@/components/layout/MoodleWorkspace'\n")
+    for line in ("import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'",
+                 "import { TransformationPlayground } from './components/TransformationPlayground'",
+                 "import { Transformation } from '@/lib/types/transformations'"):
+        replace(front, transforms, line + "\n", "")
+    replace(front, transforms, "Wand2, Play, RefreshCw", "RefreshCw")
+    replace_section(front, transforms, "  const [activeTab,", "  const { data: transformations", "")
+    replace_section(front, transforms, "  const handlePlayground =", "  return (", "")
+    replace_section(front, transforms, "        <Tabs value=", "        </Tabs>", """        <div className="space-y-6">
+          <WorkspaceGuide inline />
+          <DefaultPromptEditor />
+          <TransformationsList transformations={transformations} isLoading={isLoading} />
+        </div>
+""")
+    replace(front, transforms, "        </Tabs>\n", "")
     sidebar = "src/components/layout/AppSidebar.tsx"
     replace_section(front, sidebar, "  {\n    title: t('navigation.collect')", "  {\n    title: t('navigation.process')", "")
     replace_section(front, sidebar, "            <DropdownMenu open={createMenuOpen}", "          </div>}", """            <Button className="w-full gap-2" size="sm" onClick={openNotebookDialog}

@@ -145,6 +145,7 @@ $PAGE->set_heading($access['course']->fullname);
 $PAGE->requires->js(new moodle_url('/mod/mpassistant/chat.js'));
 echo $OUTPUT->header();
 $canconfigure = has_capability('mod/mpassistant:configure', $access['context']);
+echo \local_aiquizgen\guide::script($canconfigure && !$preview ? 'teachchat' : 'chat');
 if (!$preview && !$access['cm']->visible && $canconfigure) {
     echo $OUTPUT->notification($t['draft'], 'info');
 }
