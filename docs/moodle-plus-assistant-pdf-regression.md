@@ -2,6 +2,19 @@
 
 Use the [local Gemma 2 test instructions](moodle-plus-assistant-local-tests.md) for a repeatable learner replay without paid API requests.
 
+## Run the regression suite
+
+From the repository root, use the Python environment of the exported application and a local Docker context. Keep the fixture files outside Git. Set `$export` to the current application export, `$incidentPdf` to the unchanged 100-page attachment, `$workspace` to the parent of `audit-checkouts` containing the two Persian holdouts, and `$largePdf` to the 500-page reference described below. The local `moodleplus-entry-web` container must contain the 200-page streaming fixture. Install Node and fetch the history containing commit `2eba286`.
+
+```powershell
+python tests/moodle_plus_pdf_regression.py "$export" "$incidentPdf" "$workspace" "$largePdf" > "$report"
+if ($LASTEXITCODE) { throw "PDF regression failed. Inspect stderr before release." }
+```
+
+Set `$report` to a new private JSON path before each run. Run this command after changes to extraction, page selection, source embeddings or the Assistant. It rejects stale copies of the seven shared Python modules, checks them again after the run and obtains the baseline worker from Git. It runs gateway, parser, Assistant, embedding transaction, incident PDF, independent holdout, streaming and 500-page tests. It uses local fixtures and mocks for inference. Python subprocesses reject non-loopback TCP connections. The report includes module digests, durations and extraction metrics.
+
+The model and Moodle learner replays are separate checks. Run both the electronics and FA94 profiles in the isolated local setup. Check access before and after withdrawal and keep the JSONL evidence private. A passing extraction report alone cannot verify generated answers.
+
 The original attachment can also be benchmarked directly from an authorized local copy. The test checks its SHA-1 and creates a fresh page cache before timing extraction. Omit `--pdf` to read the same attachment from the Moodle fixture.
 
 ```powershell
