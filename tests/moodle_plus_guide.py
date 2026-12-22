@@ -31,7 +31,7 @@ with sync_playwright() as pw:
     p.goto("https://test.local/")
     p.wait_for_function("customElements.get('mp-guide') !== undefined")
     for mode, lang in [
-        ("both", "fa"),
+        ("teacher", "fa"),
         ("teacher", "en"),
         ("admin", "ar"),
         ("student", "fa"),
@@ -48,6 +48,8 @@ with sync_playwright() as pw:
         ("learners", "fa"),
         ("media", "fa"),
     ]:
+        if lang == "en" and mode == "teacher":
+            p.evaluate("localStorage.removeItem('mp:guide:1:demo:teacher')")
         if mode == "student":
             p.set_viewport_size({"width": 365, "height": 700})
         p.evaluate(
@@ -56,6 +58,8 @@ with sync_playwright() as pw:
         )
         p.locator("dialog").wait_for(state="visible", timeout=4000)
         picker = p.locator("select")
+        if mode in ("teacher", "admin", "student"):
+            assert picker.locator("option").count() == {"teacher": 14, "admin": 7, "student": 6}[mode]
         assert p.locator("dialog").evaluate("el => el.scrollWidth <= el.clientWidth")
         for i in range(picker.locator("option").count()):
             if i:

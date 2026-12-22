@@ -1472,6 +1472,31 @@ def complete_figure_citations(parts, citations, limit):
             citations.extend(source_citations([ExcerptCitation(passage=number, excerpt=1)], parts, options))
 
 
+def matching_source_excerpts(request, parts):
+    """On exhausted generation, show only literal, topic-matched evidence."""
+    terms = {term for term in words(request.question) if len(term) >= 3 and not term.isdecimal()}
+    if len(terms) < 2 or any(p.get("figure_match") for p in parts):
+        return None
+    options = excerpt_options(parts, range(1, len(parts) + 1), [request.question])
+    citations = []
+    for key, choices in options.items():
+        for index, quote in enumerate(choices, 1):
+            if len(terms & words(quote)) < 2:
+                continue
+            try:
+                refs = source_citations([ExcerptCitation(passage=int(key), excerpt=index)], parts, options)
+            except InvalidSourceReference:
+                continue
+            if not any(c["quote"] == refs[0]["quote"] for c in citations):
+                citations.extend(refs)
+            break
+        if len(citations) == 2:
+            break
+    if citations:
+        return {"answer": "", "citations": citations, "notice": "verified_excerpt_only"}
+    return None
+
+
 def verified_excerpt_fallback(request, parts):
     """Offer attested source excerpts if a generated explanation could not be verified."""
     citations = []
@@ -1782,7 +1807,8 @@ async def answer_from_evidence(request, usage, evidence):
     draft_limit = 6000 if request.history or requested_pages else 3000 + min(len(evidence.review_groups), 5) * 600
     model = await provision_langchain_model(str(payload), None, "chat", max_tokens=draft_limit)
     # Only opt in on deployments whose OpenAI-compatible provider supports it.
-    effort = os.getenv("MOODLE_ASSISTANT_REASONING_EFFORT", "").strip()
+    default_effort = "low" if getattr(model, "model_name", "") == "gemini-4-hydrogen" else ""
+    effort = os.getenv("MOODLE_ASSISTANT_REASONING_EFFORT", default_effort).strip()
     if effort in {"low", "medium", "high"} and type(model).__module__.startswith("langchain_openai."):
         model = model.bind(reasoning_effort=effort)
     figure_retry = False
@@ -1913,6 +1939,11 @@ async def answer_from_evidence(request, usage, evidence):
                             reason = (str(error) if isinstance(error, (UnverifiedQuestion, InvalidSourceReference))
                                       else type(error).__name__)
                         logger.info("Assistant question validation failed. Reason={} Attempt={}", reason, attempt + 1)
+                        if reason == "incomplete_generation" and not attempt and not figure_retry:
+                            context["length_retry"] = (
+                                "Answer the supported part in one or two short sentences. Use at most two "
+                                "citations by passage and excerpt ID. Return only complete JSON."
+                            )
                         if faq and isinstance(error, UnverifiedQuestion) and reason in {"unsupported", "missing_page_citation"}:
                             return {"answer": "", "citations": []}
                         if (figure_retry or "json_invalid" in reason) and any(p.get("figure_match") for p in parts):
@@ -1931,6 +1962,9 @@ async def answer_from_evidence(request, usage, evidence):
                         if attempt >= (2 if any(p.get("figure_match") for p in parts) else 1):
                             if fallback := verified_excerpt_fallback(request, parts):
                                 return fallback
+                            if reason == "incomplete_generation" and not requested_pages and not faq:
+                                if fallback := matching_source_excerpts(request, parts):
+                                    return fallback
                             raise HTTPException(422, "Unverified response") from error
                         anchors = prior_evidence(request, evidence.corpus or [])
                         context["excerpt_options"] = excerpt_options(parts, range(1, len(parts) + 1),

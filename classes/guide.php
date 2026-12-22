@@ -15,7 +15,7 @@ final class guide {
         global $CFG;
         return \html_writer::tag('script', '', [
             'type' => 'module',
-            'src' => $CFG->wwwroot . '/local/aiquizgen/study/guide.js?v=1',
+            'src' => $CFG->wwwroot . '/local/aiquizgen/study/guide.js?v=2',
             'data-mp-mode' => $mode,
             'data-mp-account' => self::account(),
             'data-mp-auto' => (int)$auto,

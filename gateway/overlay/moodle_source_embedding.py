@@ -43,7 +43,11 @@ async def commit_vectors(connection, query, params):
     """Allow slow atomic swaps without changing timeouts for ordinary queries."""
     from surrealdb.connections.async_http import AsyncHttpSurrealConnection
 
-    async with asyncio.timeout(180):
+    # Publishing also updates the full-text index. Large textbooks can exceed
+    # three minutes even after all embedding batches have been staged.
+    # Allow for slower shared servers while keeping a bounded deadline.
+    timeout = min(3600, max(180, params["count"] * 2))
+    async with asyncio.timeout(timeout):
         if not isinstance(connection, AsyncHttpSurrealConnection):
             return await connection.query_raw(query, params)
         # The pinned HTTP driver hardcodes 30 seconds. Keep the driver's typed
@@ -57,7 +61,7 @@ async def commit_vectors(connection, query, params):
         headers = {"Accept": "application/cbor", "Content-Type": "application/cbor",
                    "Authorization": f"Bearer {connection.token}",
                    "Surreal-NS": connection.namespace, "Surreal-DB": connection.database}
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=180, connect=10)) as client:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout, connect=10)) as client:
             async with client.post(f"{connection.url.raw_url}/rpc", headers=headers,
                                    data=message.WS_CBOR_DESCRIPTOR, allow_redirects=False) as response:
                 response.raise_for_status()

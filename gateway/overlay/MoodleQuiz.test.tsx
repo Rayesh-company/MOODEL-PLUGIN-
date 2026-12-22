@@ -14,6 +14,21 @@ vi.mock('@/lib/moodle', () => ({ moodlePrefix: '/moodle-plus/courses/3', moodleC
   moodleOutputsUrl: '/outputs', moodleFilesUrl: '/files' }))
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+it.each(['completed', 'failed', 'running'])('opens %s uploads directly without an intermediate dialog or generation', status => {
+  const open = vi.fn()
+  const request = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ outputs: [] }))
+  vi.stubGlobal('fetch', request)
+  render(<QueryClientProvider client={new QueryClient()}>
+    <MoodleTransformations language="en-US" notebook="notebook:book" files={[]} onTransform={open}
+      sources={[{ id: 'source:a', title: 'Lesson.mp4', status }]} />
+  </QueryClientProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Transform content' }))
+  expect(open).toHaveBeenCalledWith('source:a')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('link')).toBeNull()
+  expect(request.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true)
+})
+
 it('shows editable settings while an unlinked source is processing without allowing generation', async () => {
   render(<QueryClientProvider client={new QueryClient()}>
     <MoodleQuiz associated={[]} sourceId="source:test" sourceReadyForQuiz={false} language="en-US" />
@@ -46,20 +61,17 @@ it('offers the quiz next to flashcards and only enables generation with a ready 
   expect(screen.getAllByRole('checkbox')).toHaveLength(8)
 })
 
-it('offers the same tools for notebook uploads and opens the authorized Moodle assistant form', async () => {
-  const assistant = '/course/modedit.php?add=mpassistant&mpbook=notebook%3Abook'
-  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ outputs: [], files: [], assistant, sesskey: 'session' })))
+it('opens a ready source in Persian and keeps multi-source quizzes available', () => {
+  const open = vi.fn()
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ outputs: [] })))
   render(<QueryClientProvider client={new QueryClient()}>
-    <MoodleTransformations language="fa" notebook="notebook:book" files={[]}
-      sources={[{ id: 'source:a', title: 'Chapter A' }]} />
+    <MoodleTransformations language="fa" notebook="notebook:book" files={[]} onTransform={open}
+      sources={[{ id: 'source:a', title: 'A', status: 'failed' }, { id: 'source:b', title: 'B', status: 'completed' }]} />
   </QueryClientProvider>)
-  fireEvent.click(screen.getByRole('button'))
-  fireEvent.click(await screen.findByText('فلش‌کارت'))
-  expect(screen.getByText('Chapter A').closest('a')?.href).toContain('tool=transformation%3Amoodle_flashcards')
+  fireEvent.click(screen.getByText('تبدیل محتوا'))
+  expect(open).toHaveBeenCalledWith('source:b')
   expect(screen.getByText('آزمون‌ساز هوش مصنوعی')).toBeTruthy()
-  fireEvent.click(screen.getByText('دستیار دانشجو'))
-  expect((await screen.findByRole('link')).getAttribute('href')).toBe(assistant)
-  expect(screen.queryByText('تولید')).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it('does not invent an assistant link when Moodle withholds the capability', async () => {

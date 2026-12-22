@@ -35,7 +35,7 @@ location ^~ /moodle-plus/ {
     proxy_read_timeout 610s;
     proxy_request_buffering off;
     proxy_buffering off;
-    client_max_body_size 100m;
+    client_max_body_size 514m; # 512 MiB direct upload plus multipart envelope
 }
 ```
 

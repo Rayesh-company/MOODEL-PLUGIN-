@@ -3,6 +3,9 @@
 // Licensed under the GNU General Public License, version 3 or later.
 
 defined('MOODLE_INTERNAL') || die();
+if (get_config('local_rayeshcore', 'moodleplusonly')) {
+    return;
+}
 
 $ADMIN->add('localplugins', new admin_externalpage(
     'local_rayeshcore_operations',

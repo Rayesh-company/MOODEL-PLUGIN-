@@ -8,6 +8,18 @@ namespace local_aiquizgen;
 final class study_display {
     public static function load(\core\hook\output\before_standard_head_html_generation $hook): void {
         global $PAGE, $DB, $CFG;
+        if ($PAGE->pagetype === 'mod-resource-view' && $PAGE->cm &&
+                moodle_plus_access::is_enabled_for((int)$PAGE->course->id)) {
+            $context = \context_module::instance($PAGE->cm->id);
+            $file = get_file_storage()->get_file($context->id, 'mod_resource', 'content', 0, '/', 'sedaye-jozve-ai-01.mp3');
+            if ($file && $file->get_sortorder() == 1 && has_capability('mod/resource:view', $context)) {
+                $hook->add_html(\html_writer::tag('script', '', [
+                    'type' => 'module', 'src' => $CFG->wwwroot . '/local/aiquizgen/study/podcast.js',
+                    'data-mp-audio' => $CFG->wwwroot . '/local/aiquizgen/podcast.php?id=' . $PAGE->cm->id,
+                ]));
+            }
+            return;
+        }
         if (!in_array($PAGE->pagetype, ['mod-page-view', 'mod-quiz-view', 'mod-quiz-attempt', 'mod-quiz-review',
                 'mod-quiz-reviewquestion'], true) || !$PAGE->cm) {
             return;

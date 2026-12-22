@@ -21,6 +21,9 @@ final class hook_callbacks {
         global $PAGE;
 
         $context = $PAGE->context;
+        if (get_config('local_rayeshcore', 'moodleplusonly')) {
+            return;
+        }
         if ($context->contextlevel !== CONTEXT_COURSE || (int) $context->instanceid === (int) SITEID) {
             return;
         }

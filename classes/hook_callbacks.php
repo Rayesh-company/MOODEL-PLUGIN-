@@ -48,7 +48,7 @@ class hook_callbacks {
             $url = new moodle_url('/local/aiquizgen/moodleplus.php', ['id' => $courseid]);
             $label = get_string('pluginname', 'local_aiquizgen');
         } else {
-            if (!has_capability('local/aiquizgen:generate', $context)) {
+            if (!legacy_workflow::available() || !has_capability('local/aiquizgen:generate', $context)) {
                 return;
             }
             $url = new moodle_url('/local/aiquizgen/view.php', ['id' => $courseid]);

@@ -63,8 +63,23 @@ switch ($action) {
                 'course' => $courseid, 'add' => 'mpassistant', 'section' => 0, 'mpbook' => $notebook,
             ]))->out(false);
         }
+        $previews = [];
+        if ($action === 'list' && $notebook === '' && !\core\session\manager::is_loggedinas()
+                && has_capability('moodle/course:viewparticipants', context_course::instance($courseid))) {
+            foreach (get_fast_modinfo($courseid)->get_instances_of('mpassistant') as $cm) {
+                if ($cm->deletioninprogress || !$cm->uservisible || !$cm->has_view()) {
+                    continue;
+                }
+                $context = context_module::instance($cm->id);
+                if (has_all_capabilities(['moodle/course:manageactivities', 'mod/mpassistant:configure',
+                        'mod/mpassistant:view'], $context)) {
+                    $previews[] = ['name' => $cm->get_formatted_name(['escape' => false]),
+                        'url' => (new moodle_url('/mod/mpassistant/preview.php', ['id' => $cm->id]))->out(false)];
+                }
+            }
+        }
         local_aiquizgen_files_response(200, ['files' => $items, 'sesskey' => sesskey(), 'language' => current_language(),
-            'assistant' => $assistant]);
+            'assistant' => $assistant, 'previews' => $previews]);
     case 'attach':
         $cmid = optional_param('cmid', 0, PARAM_INT);
         $fileid = optional_param('fileid', 0, PARAM_INT);

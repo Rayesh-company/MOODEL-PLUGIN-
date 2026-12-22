@@ -36,7 +36,9 @@ $PAGE->set_title(guide::label());
 $PAGE->set_heading(format_string($course->fullname));
 echo $OUTPUT->header();
 echo $OUTPUT->heading(guide::label());
-echo guide::script('student');
+$mode = is_siteadmin() && !\core\session\manager::is_loggedinas() ? 'admin' :
+    (\local_aiquizgen\moodle_plus_access::is_operator(context_course::instance($id)) ? 'teacher' : 'student');
+echo guide::script($mode);
 echo html_writer::div('', '', ['id' => 'mp-guide-home']);
 echo $OUTPUT->heading(get_string('activities'), 3);
 $pages = $DB->get_fieldset_select('local_aiquizgen_mpexport', 'cmid', 'courseid = ? AND timereleased > 0', [$id]);

@@ -304,6 +304,7 @@ const nextConfig: NextConfig = {
         ("moodle.ts", "src/lib/moodle.ts"),
         ("MoodleWorkspace.tsx", "src/components/layout/MoodleWorkspace.tsx"),
         ("MoodleFiles.tsx", "src/components/sources/MoodleFiles.tsx"),
+        ("MoodleFiles.test.tsx", "src/components/sources/MoodleFiles.test.tsx"),
         ("MoodlePdfPreparation.tsx", "src/components/sources/MoodlePdfPreparation.tsx"),
         ("MoodlePdfPreparation.test.tsx", "src/components/sources/MoodlePdfPreparation.test.tsx"),
         ("MoodleMediaPreparation.tsx", "src/components/sources/MoodleMediaPreparation.tsx"),
@@ -925,6 +926,133 @@ from open_notebook.domain.transformation import (
             await source.add_insight""")
 
 
+def install_recovery(root: Path) -> None:
+    front = root / "frontend"
+    sources = "api/routers/sources.py"
+    replace(root, sources, "def _write_uploaded_file(filename: str, content: bytes)", "def _write_uploaded_file(filename: str, content)")
+    replace(root, sources, "            f.write(content)", """            import shutil
+            shutil.copyfileobj(content, f, length=1024 * 1024)""")
+    replace(root, sources, """    content = await upload_file.read()
+    return await asyncio.to_thread(_write_uploaded_file, upload_file.filename, content)""", """    if upload_file.size is not None and upload_file.size > 512 * 1024**2:
+        raise HTTPException(status_code=413, detail="File exceeds 512 MiB")
+    await upload_file.seek(0)
+    return await asyncio.to_thread(_write_uploaded_file, upload_file.filename, upload_file.file)""")
+    replace(front, "src/lib/upload-limits.ts", "PROXY_MAX_UPLOAD_MB = 100", "PROXY_MAX_UPLOAD_MB = 512")
+    proxy_test = "src/lib/upload-proxy.test.ts"
+    replace(front, proxy_test, "150 * 1024 * 1024", "513 * 1024 * 1024")
+    replace(front, proxy_test, "PROXY_MAX_UPLOAD_MB).toBe(100)", "PROXY_MAX_UPLOAD_MB).toBe(512)")
+    replace(front, proxy_test, "PROXY_MAX_UPLOAD_BYTES).toBe(100 *", "PROXY_MAX_UPLOAD_BYTES).toBe(512 *")
+    replace(front, "src/lib/hooks/use-sources.ts", "    queryFn: () => sourcesApi.get(id),", """    queryFn: () => sourcesApi.get(id),
+    refetchInterval: query => ['new', 'queued', 'running', 'pending', 'processing'].includes(
+      query.state.data?.status ?? ''
+    ) ? 5000 : false,""")
+    replace(front, "src/lib/types/api.ts", "export interface CreateSourceRequest {", """export interface CreateSourceRequest {
+  uploadProgress?: (percent: number) => void""")
+    replace(front, "src/lib/api/sources.ts", "('/sources', formData)", """('/sources', formData, {
+      onUploadProgress: ({ loaded, total }) => {
+        if (total) data.uploadProgress?.(Math.min(100, Math.floor(100 * loaded / total)))
+      },
+    })""")
+    dialog = "src/components/sources/AddSourceDialog.tsx"
+    replace(front, dialog, "  const createSource = useCreateSource()", """  const createSource = useCreateSource()
+  const [uploaded, setUploaded] = useState<number | null>(null)""")
+    replace(front, dialog, "      requestWithFile.file = file\n    }", """      requestWithFile.file = file
+      requestWithFile.uploadProgress = setUploaded
+    }""")
+    replace(front, dialog, "      setProcessing(true)", "      setUploaded(null)\n      setProcessing(true)")
+    replace(front, dialog, "            {batchProgress && (", """            {uploaded !== null && !batchProgress && (
+              <div role="status" className="space-y-2">
+                <progress value={uploaded} max={100} className="w-full" />
+                <p>{uploaded < 100 ? uploaded + '%' : t('sources.statusProcessing')}</p>
+              </div>
+            )}
+            {batchProgress && (""")
+    detail = "src/components/sources/SourceDetailContent.tsx"
+    replace(front, detail, "import { useSource, useUpdateSource", "import { useSource, useRetrySource, useUpdateSource")
+    replace(front, detail, "  const [selectedTransformation,", "  const retrySource = useRetrySource()\n  const [selectedTransformation,")
+    replace(front, detail, "        </Alert>\n      )}\n\n      {/* Tabs Content */}", """          <Button type="button" variant="outline" disabled={retrySource.isPending}
+            onClick={() => retrySource.mutate(sourceId)}>{t('sources.retryProcessing')}</Button>
+        </Alert>
+      )}
+
+      {/* Tabs Content */}""")
+    replace(front, detail, "                  {!quizSelected && selectedTransformation !== assistantTool && <Button",
+            """                  {!quizSelected && selectedTransformation && selectedTransformation !== assistantTool && !source.full_text?.trim() &&
+                    <p role="status" className="text-sm">{source.status === 'failed' ? t('sources.statusFailedDesc') : t('sources.statusProcessing')}</p>}
+                  {!quizSelected && selectedTransformation !== assistantTool && <Button""")
+    replace(front, detail, "                        {t('common.create')}","""                        {t('common.create')} {transformations.find(item => item.id === selectedTransformation)?.title}""")
+
+
+def disable_podcast_launch(front: Path) -> None:
+    palette = "src/components/common/CommandPalette.tsx"
+    replace_section(front, palette, "  { name: t('navigation.podcasts')", "\n", "")
+    replace(front, palette, "  Mic,\n", "")
+    sidebar = "src/components/layout/AppSidebar.tsx"
+    replace(front, sidebar, "                  const isActive = item.href === activeHref", """                  if (item.href === '/podcasts') {
+                    const label = item.name + ' · ' + t('podcasts.comingSoon')
+                    return (
+                      <Button key={item.href} type="button" disabled variant="ghost" title={label}
+                        aria-label={label} className={cn('w-full gap-2 text-[13px]', isCollapsed ? 'justify-center px-2' : 'justify-start')}>
+                        <item.icon className={cn('size-4 shrink-0', item.iconClass)} />
+                        {!isCollapsed && <>
+                          <span>{item.name}</span>
+                          <span className="ms-auto rounded-full bg-muted px-2 py-0.5 text-xs">{t('podcasts.comingSoon')}</span>
+                        </>}
+                      </Button>
+                    )
+                  }
+                  const isActive = item.href === activeHref""")
+
+
+def install_course_navigation(front: Path) -> None:
+    disable_podcast_launch(front)
+    sidebar = "src/components/layout/AppSidebar.tsx"
+    palette = "src/components/common/CommandPalette.tsx"
+    for name in (sidebar, palette):
+        replace_section(front, name, "{ name: t('navigation.askAndSearch')", "\n", "")
+        replace(front, name, "  Search,\n", "")
+    replace(front, palette, "  MessageCircleQuestion,\n", "")
+    replace_section(front, palette, "  const handleSearch =", "  const handleCreate =", "")
+    replace_section(front, palette, "  // Check if query", "  return (\n    <CommandDialog", "")
+    replace_section(front, palette, "        {/* Search/Ask - show FIRST", "        {/* Navigation", "")
+    replace_section(front, palette, "        {/* Search/Ask - show at bottom", "      </CommandList>", "")
+    replace(front, palette, "t('searchPage.enterSearchPlaceholder')", "t('common.quickActions')")
+    (front / "src/app/(dashboard)/search/page.tsx").write_text(
+        "import { redirect } from 'next/navigation'\nexport default function Search() { return redirect('/notebooks') }\n",
+        encoding="utf-8")
+    (front / "src/app/(dashboard)/search/page.test.tsx").write_text("""import { expect, test, vi } from 'vitest'
+import { redirect } from 'next/navigation'
+import Search from './page'
+
+vi.mock('next/navigation', () => ({ redirect: vi.fn() }))
+test('old search links go to notebooks', () => {
+  Search()
+  expect(redirect).toHaveBeenCalledWith('/notebooks')
+})
+""", encoding="utf-8")
+    page = "src/app/(dashboard)/notebooks/page.tsx"
+    replace(front, page, "import { AppShell }",
+            "import { MoodleCourseTools, useMoodleFileReferences } from '@/components/sources/MoodleFiles'\nimport { AppShell }")
+    install_file_counts(front)
+
+
+def install_file_counts(front: Path) -> None:
+    page = "src/app/(dashboard)/notebooks/page.tsx"
+    replace(front, page, "  const normalizedQuery =", """  const courseFiles = useMoodleFileReferences()
+  const counts = new Map<string, number>()
+  for (const file of courseFiles.data?.files ?? []) {
+    counts.set(file.notebook, (counts.get(file.notebook) ?? 0) + 1)
+  }
+  const withFiles = <T extends { id: string; source_count: number }>(book: T) => ({
+    ...book, source_count: book.source_count + (counts.get(book.id) ?? 0),
+  })
+  const normalizedQuery =""")
+    for group in ("filteredActive", "filteredArchived"):
+        replace(front, page, "notebooks={" + group + "}", "notebooks={" + group + "?.map(withFiles)}")
+    replace(front, page, "          {!isSearching && <RecentlyViewed />}",
+            "          <MoodleCourseTools result={courseFiles} />\n          {!isSearching && <RecentlyViewed />}")
+
+
 def install_notebook_workspace(front: Path) -> None:
     """Keep creation notebook-scoped and launch tools only on explicit selection."""
     transforms = "src/app/(dashboard)/transformations/page.tsx"
@@ -1035,6 +1163,112 @@ import { useRouter, useParams, useSearchParams }""")
     replace(front, source, "['new', 'queued', 'running', 'failed'].includes(source.status", "['new', 'queued', 'running'].includes(source.status")
 
 
+def install_inline_source(front: Path) -> None:
+    """Share one source/chat layout between bookmarks and both notebook layouts."""
+    src = front / 'src'
+    detail = src / 'app/(dashboard)/sources/[id]/page.tsx'
+    page = detail.read_text(encoding='utf8')
+    body = page[page.index('  return (\n    <div className="moodle-source-page'):]
+    imports = '\n'.join(line for line in page.splitlines() if line.startswith('import ') and
+                        any(name in line for name in ('useTranslation', 'Button', 'ArrowLeft', 'useSourceChat', 'ChatPanel', 'SourceDetailContent')))
+    shared = """'use client'
+
+""" + imports + """
+
+export function SourceWorkspace({ sourceId, initialTool, handleBack, selector }: {
+  sourceId: string
+  initialTool?: string
+  handleBack: () => void
+  selector?: React.ReactNode
+}) {
+  const { t } = useTranslation()
+  const chat = useSourceChat(sourceId)
+""" + body.replace("initialTool={query.get('tool') ?? undefined}", "initialTool={initialTool}").replace(
+        'className="pt-6 pb-4 px-6"', 'className="flex flex-wrap items-center gap-3 p-4"').replace(
+        'className="mb-4"', '').replace('</Button>', '</Button>\n        {selector}', 1)
+    (src / 'components/sources/SourceWorkspace.tsx').write_text(shared, encoding='utf8')
+    wrapper = page[:page.index(body)]
+    for line in imports.splitlines():
+        wrapper = wrapper.replace(line + '\n', '')
+    wrapper = wrapper.replace("import { useCallback }", "import { SourceWorkspace } from '@/components/sources/SourceWorkspace'\nimport { useCallback }")
+    wrapper = wrapper.replace('  const { t } = useTranslation()\n', '').replace('  // Initialize source chat\n  const chat = useSourceChat(sourceId)\n', '')
+    detail.write_text(wrapper + """  return <SourceWorkspace key={sourceId} sourceId={sourceId} initialTool={query.get('tool') ?? undefined} handleBack={handleBack} />
+}
+""", encoding='utf8')
+    column = 'src/app/(dashboard)/notebooks/components/SourcesColumn.tsx'
+    replace(front, column, "import { useModalManager } from '@/lib/hooks/use-modal-manager'", '')
+    replace(front, column, '  const { openModal } = useModalManager()', '')
+    replace(front, column, "  sources?: SourceListResponse[]", "  onWorkspace: (id: string, transform: boolean) => void\n  sources?: SourceListResponse[]")
+    replace(front, column, "  sources,\n  isLoading,", "  onWorkspace,\n  sources,\n  isLoading,")
+    replace(front, column, "openModal('source', sourceId)", "onWorkspace(sourceId, false)")
+    replace(front, column, '<MoodleTransformations notebook=', '<MoodleTransformations onTransform={id => onWorkspace(id, true)} notebook=')
+    book = 'src/app/(dashboard)/notebooks/[id]/page.tsx'
+    replace(front, book, 'import { SourcesColumn }', "import { SourceWorkspace } from '@/components/sources/SourceWorkspace'\nimport { SourcesColumn }")
+    replace(front, book, '  const { t } = useTranslation()', """  const { t } = useTranslation()
+  const [workspace, setWorkspace] = useState<{ id: string; transform: boolean } | null>(null)
+  const openWorkspace = (id: string, transform: boolean) => setWorkspace({ id, transform })""")
+    replace(front, book, '  return (\n    <AppShell>\n', """  if (workspace && sources?.some(item => item.id === workspace.id)) {
+    return <SourceWorkspace key={workspace.id} sourceId={workspace.id}
+      initialTool={workspace.transform ? '' : undefined} handleBack={() => setWorkspace(null)}
+      selector={sources.length > 1 && <select aria-label={t('navigation.sources')}
+        className="max-w-full truncate rounded-md border bg-background px-3 py-2 text-sm sm:max-w-sm"
+        value={workspace.id} onChange={event => openWorkspace(event.target.value, true)}>
+        {sources.map(item => <option key={item.id} value={item.id}>{item.title || item.id}</option>)}
+      </select>} />
+  }
+
+  return (
+    <AppShell>
+""")
+    path = front / book
+    code = path.read_text(encoding='utf8')
+    tests = src / 'app/(dashboard)/notebooks/components/SourcesColumn.test.tsx'
+    tests.write_text(tests.read_text(encoding='utf8').replace('<SourcesColumn', '<SourcesColumn onWorkspace={vi.fn()}'), encoding='utf8')
+    assert code.count('<SourcesColumn\n') == 2
+    path.write_text(code.replace('<SourcesColumn\n', '<SourcesColumn onWorkspace={openWorkspace}\n'), encoding='utf8')
+
+
+def install_study_recovery(root: Path) -> None:
+    graph = "open_notebook/graphs/transformation.py"
+    replace(root, graph, "from ai_prompter import Prompter", "from loguru import logger\nfrom ai_prompter import Prompter")
+    replace_section(root, graph, "        response = await chain.ainvoke(payload)",
+                    "        if source:\n            await source.add_insight", '''        if (type(chain).__module__.startswith("langchain_openai.")
+                and getattr(chain, "model_name", "") == "gemini-4-hydrogen"):
+            chain = chain.bind(reasoning_effort="low")
+
+        async def generate(messages):
+            response = await chain.ainvoke(messages)
+            if any(str(response.response_metadata.get(key, "")).lower() in ("length", "max_tokens")
+                   for key in ("finish_reason", "stop_reason", "done_reason")):
+                raise IncompleteGenerationError("The model reached its generation limit before completing the transformation.")
+            result = clean_thinking_content(extract_text_content(response.content))
+            if not result.strip():
+                raise IncompleteGenerationError("The model returned no usable text.")
+            if passages:
+                if kind == moodle_mind_map.MIND_MAP_ID:
+                    return moodle_mind_map.outline(result, passages)
+                return moodle_study.render(kind, result, passages)
+            if transformation.prompt in moodle_evidence.STUDY_PROMPTS:
+                moodle_evidence.check_locations(content_str, result)
+            return result
+
+        try:
+            cleaned_content = await generate(payload)
+        except IncompleteGenerationError:
+            if not passages:
+                raise
+            # One smaller draft, validated from scratch. Never save a partial result.
+            logger.info("Retrying incomplete structured transformation {}", kind)
+            retry = SystemMessage(content=system_prompt + """
+The prior draft failed validation. Return only complete JSON in the required schema.
+Use at most two key ideas, one child per branch at most. Use short, distinct labels
+and one short sentence per field. Copy quotes exactly from one numbered segment
+with its original digits and punctuation. Omit unsupported facts and numbers.""")
+            cleaned_content = await generate([retry, payload[1]])
+
+''')
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="Git checkout or local mirror of Open Notebook")
@@ -1049,6 +1283,10 @@ def main() -> None:
             raise SystemExit("Could not export the pinned Open Notebook revision")
     install_overlay(args.output)
     install_notebook_workspace(args.output / "frontend")
+    install_course_navigation(args.output / "frontend")
+    install_recovery(args.output)
+    install_study_recovery(args.output)
+    install_inline_source(args.output / "frontend")
 
 
 

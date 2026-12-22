@@ -1,6 +1,10 @@
 """Prepare directly uploaded and linked recordings using the course speech model."""
 
 import asyncio
+import hashlib
+import json
+import os
+import time
 import tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -21,6 +25,8 @@ MEDIA_EXTENSIONS = frozenset({
 })
 MEDIA_APPLICATION_TYPES = {"application/ogg", "application/mp4"}
 direct_worker = asyncio.Lock()
+UPLOAD_BYTES = 512 * 1024**2
+UPLOAD_MS = 120 * CLIP_MS
 
 
 def _is_media(mime: str) -> bool:
@@ -34,26 +40,55 @@ def _timestamp(milliseconds: int) -> str:
     return f"{h:02}:{m:02}:{s:02}.{ms:03}"
 
 
-async def _transcript(source: Path, directory: Path) -> str:
-    if source.stat().st_size > MAX_BYTES:
+async def _transcript(source: Path, directory: Path, *, direct=True) -> str:
+    if source.stat().st_size > (UPLOAD_BYTES if direct else MAX_BYTES):
         raise PreparationError("size-limit")
-    url, key, _, _ = await gemini_settings()
+    url, key, model, _ = await gemini_settings()
     pcm = directory / "audio.pcm"
-    duration = await normalize(source, pcm)
+    duration = await normalize(source, pcm, UPLOAD_MS if direct else 30 * CLIP_MS)
+    # Private, short-lived recovery data outside the download directory.
+    cache = Path(tempfile.gettempdir()) / "mp-speech-recovery"
+    cache.mkdir(mode=0o700, exist_ok=True)
+    if cache.is_symlink() or (hasattr(os, 'getuid') and cache.stat().st_uid != os.getuid()):
+        raise PreparationError('cache')
+    for old in cache.glob('*.json'):
+        if old.stat().st_mtime < time.time() - 86400:
+            old.unlink(missing_ok=True)
+    saved = []
     output = []
     for offset in range(0, duration, CLIP_MS):
         wav = clip_wav(pcm, offset)
         if digital_silence(wav):
             continue
+        token = hashlib.sha256(f"{source.resolve()}:{model}:{offset}".encode() + wav).hexdigest()
+        checkpoint = cache / (token + ".json")
+        saved.append(checkpoint)
+        if checkpoint.is_file():
+            output.extend(json.loads(checkpoint.read_text(encoding="utf-8")))
+            continue
         for attempt in range(3):
             try:
-                values = segments(await recognize(wav, url, key), min(CLIP_MS, duration - offset), offset)
+                length = min(CLIP_MS, duration - offset)
+                try:
+                    values = segments(await recognize(wav, url, key), length, offset)
+                except PreparationError as invalid:
+                    if invalid.issue != 'provider-invalid':
+                        raise
+                    # Preserve a clip-level citation when fine timestamps are invalid.
+                    text = await recognize(wav, url, key, plain=True)
+                    values = [{"startMs": offset, "endMs": offset + length, "text": text}] if text else []
                 break
             except PreparationError as error:
                 if not error.retryable or attempt == 2:
                     raise
                 await asyncio.sleep(2 ** attempt)
-        output.extend(f"[{_timestamp(value['startMs'])}–{_timestamp(value['endMs'])}] {value['text']}" for value in values)
+        lines = [f"[{_timestamp(value['startMs'])}–{_timestamp(value['endMs'])}] {value['text']}" for value in values]
+        tmp = checkpoint.with_suffix('.tmp')
+        tmp.write_text(json.dumps(lines), encoding="utf-8")
+        tmp.replace(checkpoint)
+        output.extend(lines)
+    for path in saved:
+        path.unlink(missing_ok=True)
     if not output:
         raise PreparationError("no-speech")
     return "\n\n".join(output)
@@ -98,12 +133,15 @@ async def extract_source_media(file_path: str | None, url: str | None) -> Extrac
     messages = {
         "configuration": "An administrator must configure a Gemini Speech-to-Text Model before transcribing recordings.",
         "download": "The recording could not be downloaded. Check the URL and retry.",
-        "duration-limit": "The recording exceeds the 30-minute transcription limit.",
+        "duration-limit": "Recording too long. Upload up to 120 minutes, or link up to 30 minutes.",
+        "provider-invalid": "Speech recognition returned unusable text. Retry to resume.",
+        "provider-temporary": "Speech service temporarily unavailable. Retry to resume.",
+        "decode-timeout": "Audio extraction timed out. Try a shorter recording.",
         "ffmpeg-unavailable": "Recording preparation requires FFmpeg and FFprobe on the worker.",
         "no-audio": "The recording has no audio track.",
         "no-speech": "No speech was detected in the recording.",
         "provider-rejected": "Gemini rejected the transcription request. Check the Speech-to-Text Model settings.",
-        "size-limit": "The recording exceeds the 64 MiB transcription limit.",
+        "size-limit": "Recording too large. Upload up to 512 MiB, or link up to 64 MiB.",
         "unreadable": "The recording could not be decoded.",
     }
     try:
@@ -125,7 +163,7 @@ async def extract_source_media(file_path: str | None, url: str | None) -> Extrac
                     return None
                 title, mime = linked
                 async with direct_worker:
-                    text = await _transcript(source, directory)
+                    text = await _transcript(source, directory, direct=False)
             return ExtractionOutput(content=text, source_type="url", title=title, identified_type=mime)
     except PreparationError as error:
         raise ValueError(messages.get(error.issue, "The transcription could not finish. Retry the recording.")) from error

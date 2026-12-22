@@ -42,8 +42,14 @@ async def gemini_settings():
     return url, key, str(model.id), str(model.credential)
 
 
-async def recognize(wav, url, key):
-    body = json.dumps(gemini_payload(wav)).encode()
+async def recognize(wav, url, key, *, plain=False):
+    payload = gemini_payload(wav)
+    if plain:
+        payload["contents"][0]["parts"][0]["text"] = (
+            "Transcribe only the spoken words verbatim in their original language. "
+            "No timestamps, headings or commentary. Return [silence] for no speech.")
+        payload["generationConfig"] = {"temperature": 0}
+    body = json.dumps(payload).encode()
     if len(body) > MAX_REQUEST_BYTES:
         raise PreparationError("request-limit")
     try:
@@ -68,6 +74,11 @@ async def recognize(wav, url, key):
         if candidate.get("finishReason") not in (None, "STOP"):
             raise ValueError("incomplete Gemini result")
         parts = candidate["content"]["parts"]
-        return json.loads("".join(part.get("text", "") for part in parts if not part.get("thought")))
+        text = "".join(part.get("text", "") for part in parts if not part.get("thought")).strip()
+        if plain:
+            if not text or len(text.encode()) > 16384:
+                raise ValueError("Invalid transcript")
+            return "" if text == "[silence]" else text
+        return json.loads(text)
     except (ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
         raise PreparationError("provider-invalid", retryable=True) from error

@@ -1,9 +1,9 @@
 import { topics } from './guide-content.js?v=1';
 
-const teaching = 'intro book source ready talk search tools summary cards map makequiz teachchat publish limits reports';
+const teaching = 'intro book source ready talk tools summary cards map makequiz teachchat publish limits reports';
 const managing = 'admin models settings profiles site usage';
 const routes = {
-    teacher: teaching, both: teaching + ' ' + managing, admin: managing + ' limits',
+    teacher: teaching, admin: managing + ' limits',
     student: 'student reading cards map chat quiz', chat: 'chat reading', teachchat: 'teachchat preview chat feedback reports',
     reports: 'reports learners usage', learners: 'learners reports usage', site: 'site usage admin models profiles',
     preview: 'preview chat', feedback: 'feedback preview reports', quiz: 'quiz',

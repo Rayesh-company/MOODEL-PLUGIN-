@@ -14,6 +14,20 @@ $courseid = required_param('id', PARAM_INT);
 $course = get_course($courseid);
 require_login($course, false);
 $context = context_course::instance($courseid);
+
+// Keep old bookmarks and quiz redirects usable without reopening Studio.
+if (get_config('local_rayeshcore', 'moodleplusonly')) {
+    if (\local_aiquizgen\moodle_plus_access::is_enabled_for($courseid)) {
+        $page = \local_aiquizgen\moodle_plus_access::is_operator($context) ? 'moodleplus' : 'guide';
+        redirect(new moodle_url("/local/aiquizgen/{$page}.php", ['id' => $courseid]));
+    }
+    $message = right_to_left()
+        ? 'مودل پلاس برای این درس فعال نیست. از فهرست درس‌ها، درسی را انتخاب کنید که زبانهٔ مودل پلاس دارد.'
+        : 'Moodle Plus is unavailable for this course. Choose a course with a Moodle Plus tab.';
+    \core\notification::info($message);
+    redirect(new moodle_url('/course/view.php', ['id' => $courseid]));
+}
+
 require_capability('local/rayeshcore:usestudio', $context);
 
 $url = new moodle_url('/local/rayeshcore/studio.php', ['id' => $courseid]);

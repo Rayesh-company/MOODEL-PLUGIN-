@@ -38,7 +38,7 @@ async def local_command(*args):
     except FileNotFoundError as error:
         raise PreparationError("ffmpeg-unavailable") from error
     try:
-        output, _ = await asyncio.wait_for(process.communicate(), timeout=100)
+        output, _ = await asyncio.wait_for(process.communicate(), timeout=600 if args[0] == "ffmpeg" else 100)
     except (TimeoutError, asyncio.CancelledError) as error:
         with suppress(ProcessLookupError):
             process.kill()
@@ -51,16 +51,16 @@ async def local_command(*args):
     return output
 
 
-async def normalize(source, output):
+async def normalize(source, output, max_ms=MAX_MS):
     options = ("-v", "error", "-protocol_whitelist", "file", "-format_whitelist", FORMATS)
     probe = await local_command("ffprobe", *options, "-select_streams", "a:0", "-show_entries", "stream=index",
                                 "-of", "csv=p=0", str(source))
     if not probe.strip():
         raise PreparationError("no-audio")
     await local_command("ffmpeg", "-nostdin", "-y", *options, "-threads", "2", "-i", str(source), "-map", "0:a:0",
-                        "-ac", "1", "-ar", "16000", "-t", "1800.010", "-f", "s16le", str(output))
+                        "-ac", "1", "-ar", "16000", "-t", str(max_ms / 1000 + 0.01), "-f", "s16le", str(output))
     size = output.stat().st_size
-    if size > MAX_MS * PCM_BYTES_PER_MS:
+    if size > max_ms * PCM_BYTES_PER_MS:
         raise PreparationError("duration-limit")
     if size < PCM_BYTES_PER_MS:
         raise PreparationError("no-audio")

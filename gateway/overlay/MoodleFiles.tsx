@@ -64,6 +64,7 @@ interface FileCollection<T> {
   files: T[]
   sesskey: string
   assistant?: string | null
+  previews?: { name: string; url: string }[]
 }
 
 class MoodleFileError extends Error {
@@ -95,6 +96,25 @@ export function useMoodleFileReferences(notebook?: string) {
     refetchInterval: 10000,
     retry: false,
   })
+}
+
+export function MoodleCourseTools({ result }: { result: ReturnType<typeof useMoodleFileReferences> }) {
+  const { language } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const text = moodleFileLabels(language)
+  const preview = { fa: 'پیش‌نمایش دانشجو', ar: 'معاينة الطالب', 'en-US': 'Student preview' }[getWorkspaceLanguage(language)]
+  return <section className="flex flex-wrap items-center gap-3">
+    <Button variant="outline" onClick={() => setOpen(true)}>
+      <FolderOpen className="size-4" />{text.title}
+    </Button>
+    {result.data?.previews?.map(item => (
+      <Button key={item.url} variant="outline" className="h-auto whitespace-normal" asChild>
+        <a href={item.url}>{preview} · <bdi>{item.name}</bdi></a>
+      </Button>
+    ))}
+    {result.isError && <p role="status">{text.failed}</p>}
+    {open && <MoodleFilesDialog open onOpenChange={setOpen} language={language} />}
+  </section>
 }
 
 export function MoodleFilesDialog({ open, onOpenChange, onAttached, notebookId, language }: {
@@ -258,7 +278,7 @@ export function MoodleFileReferences({ result, language }: {
             <div key={file.id} className="flex flex-wrap items-center justify-between gap-1 rounded-md border p-2">
               <Button variant="ghost" size="sm" className="min-w-0 text-start" onClick={() => { setSelected(file) }}>
                 <FileText aria-hidden className="size-4 shrink-0" />
-                <span className="truncate" dir="auto">{file.filename}</span>
+                <span className="truncate" dir="auto" title={file.filename}>{file.activity === file.filename ? file.filename : <>{file.activity} · <bdi>{file.filename}</bdi></>}</span>
               </Button>
               <div className="flex flex-wrap gap-1">
                 <Button asChild size="sm" variant="outline"><a href={fileUrl('download', { id: String(file.id) })}>{text.download}</a></Button>

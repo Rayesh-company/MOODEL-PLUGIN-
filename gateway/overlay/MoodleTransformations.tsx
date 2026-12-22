@@ -76,13 +76,18 @@ async function json<T>(url: string, options?: RequestInit): Promise<T> {
   return request.json()
 }
 
-export function MoodleTransformations({ notebook, files, sources = [], language }: {
+export function MoodleTransformations({ notebook, files, sources = [], language, onTransform }: {
+  onTransform?: (sourceId: string) => void
   sources?: QuizSource[]
   notebook: string
   files: LinkedCourseFile[]
   language?: string
 }) {
-  const text = strings[getWorkspaceLanguage(language)]
+  const locale = getWorkspaceLanguage(language)
+  const text = strings[locale]
+  const action = { fa: 'تبدیل محتوا', ar: 'تحويل المحتوى', 'en-US': 'Transform content' }[locale]
+  const batch = { fa: 'تبدیل گروهی و فایل‌های مودل', ar: 'تحويل جماعي وملفات مودل', 'en-US': 'Batch and Moodle files' }[locale]
+  const first = sources.find(item => !item.status || ['completed', 'ready'].includes(item.status)) ?? sources[0]
   const mediaText = moodleMediaLabels(language)
   const time = new Intl.DateTimeFormat(getWorkspaceLanguage(language), { dateStyle: 'medium', timeStyle: 'short' })
   const queryClient = useQueryClient()
@@ -99,6 +104,7 @@ export function MoodleTransformations({ notebook, files, sources = [], language 
   const eligible = files.filter(file => (file.mimetype === 'text/plain' && file.bytes <= sourceBytesLimit)
     || (file.mimetype === 'application/pdf' && file.bytes <= pdfBytesLimit)
     || (isMoodleMedia(file.mimetype) && file.bytes <= mediaBytesLimit))
+  const quizOnly = sources.length > 1 && !eligible.length
   const selected = eligible.filter(file => selectedSources.includes(file.id))
   const selectedPdfs = selected.filter(file => file.mimetype === 'application/pdf')
   const pdfSelections = selectedPdfs.flatMap(file => {
@@ -172,14 +178,15 @@ export function MoodleTransformations({ notebook, files, sources = [], language 
 
   return (
     <section className="mb-3 space-y-2" aria-label={text.results}>
-      <Button variant="outline" size="sm" disabled={run.isPending} onClick={() => {
-        setTransformationId('')
+      {first && onTransform && <Button size="sm" onClick={() => onTransform(first.id)}>{action}</Button>}
+      {(!first || eligible.length > 0 || sources.length > 1) && <Button variant="outline" size="sm" disabled={run.isPending} onClick={() => {
+        setTransformationId(quizOnly ? quizTransformation : '')
         run.reset()
         setPdfs({})
         setRecordings({})
         setSelectedSources(selected.map(file => file.id))
         setDialogOpen(true)
-      }}>{text.run}</Button>
+      }}>{quizOnly ? moodleQuizLabels(language).generator : first ? batch : action}</Button>}
       {!!queueToken && <p role="status" className="text-sm text-muted-foreground">{
         queued.isError || queued.data?.phase === 'failed' ? mediaText.queueFailed
           : queued.data?.phase === 'complete' ? mediaText.queueDone : mediaText.queueActive
@@ -196,26 +203,19 @@ export function MoodleTransformations({ notebook, files, sources = [], language 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="flex max-h-[92dvh] flex-col gap-4 p-4 sm:max-w-2xl sm:p-6">
           <DialogHeader>
-            <DialogTitle>{text.run}</DialogTitle>
-            <DialogDescription>{text.description}</DialogDescription>
+            <DialogTitle>{quizOnly ? moodleQuizLabels(language).generator : text.run}</DialogTitle>
+            {!quizOnly && <DialogDescription>{text.description}</DialogDescription>}
           </DialogHeader>
           <div className="min-h-0 space-y-4 overflow-y-auto p-0.5">
             {definitions.isPending && <p role="status">{text.loading}</p>}
-            {definitions.isSuccess && <MoodleToolPicker profiles={definitions.data}
+            {!quizOnly && definitions.isSuccess && <MoodleToolPicker profiles={definitions.data}
               quiz={{ id: quizTransformation, title: moodleQuizLabels(language).generator }} selected={[transformationId]}
               language={language} label={text.transformation} disabled={run.isPending}
               onChange={ids => setTransformationId(ids[0])} />}
             {definitions.isError && <p role="alert" className="text-sm text-destructive">{text.failed}</p>}
             {assistantSelected ? <MoodleAssistant books={[notebook]} language={language} /> : quizSelected ? <MoodleQuiz key={notebook} notebook={notebook} sources={sources} files={files}
               sesskey={outputs.data?.sesskey} language={language} /> : <>
-            {!!sources.length && <div className="space-y-2">
-              <h3 className="text-sm font-medium">{moodleQuizLabels(language).notebook}</h3>
-              {sources.map(item => <a key={item.id} className="block rounded-lg border p-3 text-primary hover:underline"
-                href={moodlePrefix + '/sources/' + encodeURIComponent(item.id) + '?tool=' + encodeURIComponent(transformationId) + '&book=' + encodeURIComponent(notebook)}>
-                <bdi>{item.title || item.id}</bdi> · {text.open}
-              </a>)}
-            </div>}
-            {!!eligible.length && <fieldset className="min-w-0 space-y-1 overflow-y-auto max-h-[32dvh]">
+            {!!transformationId && !!eligible.length && <fieldset className="min-w-0 space-y-1 overflow-y-auto max-h-[32dvh]">
               <legend className="text-sm font-medium">{text.sources}</legend>
               {eligible.map(file => (
                 <div key={file.id} className="space-y-2 rounded-md border p-2">

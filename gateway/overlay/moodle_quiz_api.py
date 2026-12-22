@@ -10,7 +10,8 @@ from open_notebook.database.repository import ensure_record_id, repo_query
 from open_notebook.domain.moodle_quiz_profile import QuizOptions
 from open_notebook.domain.notebook import Source
 from open_notebook.domain.transformation import DefaultPrompts, Transformation
-from open_notebook.exceptions import NotFoundError
+from loguru import logger
+from open_notebook.exceptions import IncompleteGenerationError, NotFoundError
 from open_notebook.graphs.transformation import graph
 from open_notebook.utils.moodle_pdf import source_input
 
@@ -103,9 +104,69 @@ async def quiz_execute(request: QuizRequest):
     instructions = f"{snapshot.prompt}\n\n{SCHEMA_INSTRUCTIONS}\n\nRun settings:\n{request.options.model_dump_json()}"
     if request.previousQuestion:
         instructions += f"\nReplace this question with a distinct one: {json.dumps(request.previousQuestion, ensure_ascii=False)}"
-    transformation = Transformation(name="moodle-quiz", title=snapshot.title, description="", prompt=instructions,
-                                    apply_default=False, model_id=snapshot.modelId)
-    generated = await graph.ainvoke({"input_text": request.inputText, "transformation": transformation,
-                                    "default_instructions": snapshot.sharedInstructions},
-                                   config={"configurable": {"model_id": snapshot.modelId}})
-    return {"text": generated["output"], "snapshot": snapshot.model_dump()}
+    text = await generate_checked_quiz(request, snapshot, instructions)
+    return {"text": text, "snapshot": snapshot.model_dump()}
+
+
+def checked_quiz_text(text: str, options: QuizOptions) -> str:
+    """Canonical JSON for the gateway. Never invent or discard answers."""
+    value = text.strip()
+    if value.startswith("```") and value.endswith("```"):
+        value = value[3:-3].strip()
+        if value[:4].lower() == "json":
+            value = value[4:].strip()
+    data = json.loads(value)
+    questions = data.get("questions") if isinstance(data, dict) else data
+    if not isinstance(questions, list) or len(questions) != options.count:
+        raise ValueError("count")
+    if any(not isinstance(q, dict) or q.get("qtype") not in options.types for q in questions):
+        raise ValueError("unknown_type")
+    if {q["qtype"] for q in questions} != set(options.types):
+        raise ValueError("missing_type")
+    for q in questions:
+        if not isinstance(q.get("questiontext"), str) or not q["questiontext"].strip():
+            raise ValueError("questiontext")
+        if q["qtype"] == "multichoice":
+            answers = q.get("answers")
+            if (not isinstance(answers, list) or not 2 <= len(answers) <= 8
+                    or any(not isinstance(a, dict) or not isinstance(a.get("iscorrect"), bool)
+                           or not isinstance(a.get("text"), str) or not a["text"].strip() for a in answers)
+                    or sum(a["iscorrect"] for a in answers) != 1):
+                raise ValueError("multichoice")
+        if q["qtype"] == "truefalse" and not isinstance(q.get("correctanswer"), bool):
+            raise ValueError("truefalse")
+        if q["qtype"] == "essay" and (not isinstance(q.get("rubric"), str) or not q["rubric"].strip()):
+            raise ValueError("essay")
+    return json.dumps({"questions": questions}, ensure_ascii=False, allow_nan=False)
+
+
+async def generate_checked_quiz(request, snapshot, instructions):
+    options = request.options
+    instructions += (
+        "\nUse exact qtype strings. Include each of these at least once: "
+        + ", ".join(options.types) + f". Total questions: {options.count}."
+        " Use plain Unicode math (Ω, ×, ²) instead of LaTeX. No backslashes or Markdown."
+        " Use true and false as JSON booleans. Return only the JSON object."
+    )
+    for attempt in range(2):
+        transformation = Transformation(name="moodle-quiz", title=snapshot.title, description="", prompt=instructions,
+                                        apply_default=False, model_id=snapshot.modelId)
+        try:
+            generated = await graph.ainvoke({"input_text": request.inputText, "transformation": transformation,
+                                            "default_instructions": snapshot.sharedInstructions},
+                                           config={"configurable": {"model_id": snapshot.modelId}})
+        except IncompleteGenerationError:
+            reason = "truncated"
+        else:
+            try:
+                return checked_quiz_text(generated["output"], options)
+            except json.JSONDecodeError:
+                reason = "invalid_json"
+            except ValueError as exc:
+                reason = str(exc) if str(exc) in {"count", "unknown_type", "missing_type", "questiontext",
+                                                   "multichoice", "truefalse", "essay"} else "invalid_fields"
+        logger.warning("Quiz draft validation failed: {} (attempt {})", reason, attempt + 1)
+        if attempt:
+            raise HTTPException(502, "Quiz model returned an incomplete or invalid draft")
+        instructions += (f"\nPrevious draft failed validation ({reason}). Write a compact replacement."
+                         " Omit feedback. Keep every required field, count, language and type.")
